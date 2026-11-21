@@ -256,6 +256,12 @@ class CropModelEngine(BaseModelEngine):
         default=False,
         description="Don't fetch public soil data for the specified "
                     "time/location")
+    weather_src: Optional[str | SkipJsonSchema[None]] = Field(
+        default=None,
+        description="Public source that weather data should be fetched from")
+    soil_src: Optional[str | SkipJsonSchema[None]] = Field(
+        default=None,
+        description="Public source that soil data should be fetched from")
 
     @field_validator('sow_date', 'harvest_date', mode="before")
     @classmethod
@@ -332,6 +338,7 @@ class CropModelEngine(BaseModelEngine):
             new_file = data_cls.fetch_data(
                 self.latitude, self.longitude,
                 self.start_time, self.end_time,
+                src=getattr(self, f"{category}_src"),
             )
             setattr(self, param, new_file)
             logger.info(

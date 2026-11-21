@@ -58,8 +58,18 @@ class TestApsimX:
             "end_time": datetime.datetime(year=1991, month=11, day=5),
             "latitude": 40.1164,
             "longitude": -88.2434,
+            "soil_src": "soilmat_data",
           },
-         "SimpleWheatUnmanagedChampaignSoil.Report.csv.expected"),
+         "SimpleWheatUnmanagedChampaignSoilMat.Report.csv.expected"),
+        ({
+            "crop_name": "Wheat",
+            "start_time": datetime.datetime(year=1991, month=1, day=1),
+            "end_time": datetime.datetime(year=1991, month=11, day=5),
+            "latitude": 40.1164,
+            "longitude": -88.2434,
+            "soil_src": "isric_soilgrids_data",
+          },
+         "SimpleWheatUnmanagedChampaignSoilGrids.Report.csv.expected"),
     ]), ids=([
         f"{k.lower()}-generated-nocheck" for k in _available_crops
     ] + [
@@ -67,7 +77,8 @@ class TestApsimX:
         "wheat-weed-generated",
         "wheat-unmanaged-champaign",
         "wheat-generated-champaign",
-        "wheat-generated-champaign-soil",
+        "wheat-generated-champaign-soilmat",
+        "wheat-generated-champaign-soilgrids",
     ]))
     @classmethod
     def parameters(cls, request):

@@ -38,8 +38,8 @@ from .data import (
     ParameterValidator, ValidationError,
     BaseWeatherFile, BaseSoilFile,
     NASAPOWERWeatherFile,
-    # SoilMatFile,
-    ISRICSoilGridsFile,
+    SoilMatFile,
+    # ISRICSoilGridsFile,
 )
 from .crop import (
     CropModelFile,
@@ -1032,6 +1032,8 @@ class ApsimXFile(CropModelFile):
                            actions: Optional[List[str] | None] = None,
                            dont_fetch_weather: Optional[bool] = False,
                            dont_fetch_soil: Optional[bool] = False,
+                           weather_src: Optional[str | None] = None,
+                           soil_src: Optional[str | None] = None,
                            weed_name: Optional[str | None] = None,
                            weed_variety: Optional[str | None] = None,
                            **kwargs: Any) -> None:
@@ -1044,6 +1046,8 @@ class ApsimXFile(CropModelFile):
             actions: Interactive actions that should be added.
             dont_fetch_weather: If True, don't download weather data.
             dont_fetch_soil: If True, don't download soil data.
+            weather_src: Public data source to fetch weather data from.
+            soil_src: Public data source to fetch soil data from.
             weed_name: Name of weed to include.
             weed_variety: Name of weed variety to include.
             \*\*kwargs: Additional keyword arguments are treated as
@@ -1071,6 +1075,7 @@ class ApsimXFile(CropModelFile):
                     ApsimXWeatherFile.fetch_data(
                         self.get("latitude"), self.get("longitude"),
                         self.get("start_time"), self.get("end_time"),
+                        src=weather_src,
                     )
                 )
             if "soil_file" not in kwargs and not dont_fetch_soil:
@@ -1079,6 +1084,7 @@ class ApsimXFile(CropModelFile):
                     ApsimXSoilFile.fetch_data(
                         self.get("latitude"), self.get("longitude"),
                         self.get("start_time"), self.get("end_time"),
+                        src=soil_src,
                     )
                 )
 
@@ -2507,9 +2513,8 @@ class ApsimXSoilFile(BaseSoilFile):
 
     NAME: ClassVar[str] = "apsimx_soil"
     DESC: ClassVar[str] = "ApsimX Soil"
-    # TODO: Fix calculated Ks when using SoilMat is invalid (not >0)
-    # DEFAULT_EXTERNAL_TYPE: ClassVar[type] = SoilMatFile
-    DEFAULT_EXTERNAL_TYPE: ClassVar[type] = ISRICSoilGridsFile
+    DEFAULT_EXTERNAL_TYPE: ClassVar[type] = SoilMatFile
+    # DEFAULT_EXTERNAL_TYPE: ClassVar[type] = ISRICSoilGridsFile
     _default_ext: ClassVar[str] = ".json"
     INDEPENDENT_PARAMETERS: ClassVar[List[str]] = [
         "Thickness",

@@ -40,6 +40,12 @@ class TestApsimX:
         ("SimpleWheatUnmanaged.apsimx", None),
         ({"crop_name": "Wheat"},
          "SimpleWheatUnmanaged.Report.csv.expected"),
+        ({
+            "crop_name": "Wheat",
+            "sow_at_start": True,
+            "harvest_at_end": True,
+          },
+         "SimpleWheatScheduledSowHarvest.Report.csv.expected"),
         ({"crop_name": "Wheat", "weed_name": "Oats"},
          "WheatOatsWeed.Report.csv.expected"),
         ("SimpleWheatUnmanagedChampaign.apsimx", None),
@@ -74,6 +80,7 @@ class TestApsimX:
         f"{k.lower()}-generated-nocheck" for k in _available_crops
     ] + [
         "wheat", "wheat-unmanaged", "wheat-generated",
+        "wheat-generated-scheduled",
         "wheat-weed-generated",
         "wheat-unmanaged-champaign",
         "wheat-generated-champaign",

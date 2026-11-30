@@ -1,0 +1,149 @@
+{
+    "$type": "Models.Manager, Models",
+    "CodeArray": [
+        "",
+        "using Models.Interfaces;",
+        "using APSIM.Shared.Utilities;",
+        "using Models.Utilities;",
+        "using Models.Soils;",
+        "using Models.PMF;",
+        "using Models.Core;",
+        "using System;",
+        "using System.Linq;",
+        "",
+        "namespace Models",
+        "{",
+        "    [Serializable] ",
+        "    public class Script : Model",
+        "    {",
+        "        [Link] private Clock Clock;",
+        "        [Link] private Zone zone;",
+        "        ",
+        "        [Description(\"Crop\")]",
+        "        public IPlant Crop { get; set; }",
+        "        ",
+        "        [Display(Type = DisplayType.CultivarName)]",
+        "        [Description(\"Cultivar to be sown\")]",
+        "        public string CultivarName { get; set; }",
+        "        ",
+        "        [Description(\"Sowing Date\")]",
+        "        public DateTime SowingDate { get; set; }",
+        "        ",
+        "        [Description(\"Sowing depth (mm)\")]",
+        "        public double SowingDepth { get; set; }",
+        "        ",
+        "        [Description(\"Row spacing (mm)\")]",
+        "        public double RowSpacing { get; set; }",
+        "        ",
+        "        [Description(\"Plant population (/m2)\")]",
+        "        public double Population { get; set; }",
+        "        ",
+        "        [Description(\"The maximum cover\")]",
+        "        public double MaxCover { get; set; } = 1;",
+        "        ",
+        "        [Description(\"The bud number\")]",
+        "        public double BudNumber { get; set; } = 1;",
+        "        ",
+        "        [Description(\"The number of seeds sown (/m2)\")]",
+        "        public double Seeds { get; set; } = 0;",
+        "        ",
+        "        [Description(\"The planting density (/m2)\")]",
+        "        public double Density { get; set; } = 0;",
+        "        ",
+        "        [Description(\"Skip row configuration\")]",
+        "        public RowConfigurationType RowConfiguration { get; set; } = 0;",
+        "        ",
+        "        [Description(\"Tillering Method\")]",
+        "        public TilleringMethodType TilleringMethod { get; set; } = 0;",
+        "        ",
+        "        [Description(\"Fertile Tiller No.\")]",
+        "        public double Ftn { get; set; } = 0.0;",
+        "        ",
+        "        public enum TilleringMethodType {",
+        "            RuleOfThumb = -1,",
+        "            FixedTillering = 0,",
+        "            DynamicTillering = 1",
+        "        }",
+        "        public enum RowConfigurationType {",
+        "            Solid, SingleSkip, DoubleSkip",
+        "        }",
+        "        ",
+        "        private bool _complete = false;",
+        "        ",
+        "        [EventSubscribe(\"DoManagement\")]",
+        "        private void OnDoManagement(object sender, EventArgs e)",
+        "        {",
+        "            if ((!_complete) && Clock.Today.Date >= SowingDate) {",
+        "                if (CultivarName == \"<undefined>\") {",
+        "                    CultivarName = Crop.CultivarNames[0];",
+        "                }",
+        "                if (Density > 0) {",
+        "                    Population = Density * zone.Area;",
+        "                }",
+        "                Crop.Sow(population: Population, cultivar: CultivarName, depth: SowingDepth, rowSpacing: RowSpacing, maxCover: MaxCover, budNumber: BudNumber, rowConfig: (double)RowConfiguration, seeds: Seeds, tillering: (int)TilleringMethod, ftn: Ftn);    ",
+        "                _complete = true;",
+        "            }",
+        "        }",
+        "    }",
+        "}"
+    ],
+    "Parameters": [
+        {
+            "Key": "Crop",
+            "Value": "<undefined>"
+        },
+        {
+            "Key": "CultivarName",
+            "Value": "<undefined>"
+        },
+        {
+            "Key": "SowingDate",
+            "Value": "01/01/1000"
+        },
+        {
+            "Key": "SowingDepth",
+            "Value": "30.0"
+        },
+        {
+            "Key": "RowSpacing",
+            "Value": "250.0"
+        },
+        {
+            "Key": "Population",
+            "Value": "120.0"
+        },
+        {
+            "Key": "RowConfiguration",
+            "Value": "Solid"
+        },
+        {
+            "Key": "TilleringMethod",
+            "Value": "FixedTillering"
+        },
+        {
+            "Key": "Ftn",
+            "Value": "0"
+        },
+        {
+            "Key": "MaxCover",
+            "Value": "1"
+        },
+        {
+            "Key": "BudNumber",
+            "Value": "1"
+        },
+        {
+            "Key": "Seeds",
+            "Value": "0"
+        },
+        {
+            "Key": "Density",
+            "Value": "0"
+        }
+    ],
+    "Name": "ScheduledSow of CROP on a specified date",
+    "ResourceName": null,
+    "Children": [],
+    "Enabled": true,
+    "ReadOnly": false
+}

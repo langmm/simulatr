@@ -1,0 +1,56 @@
+{
+    "$type": "Models.Manager, Models",
+    "CodeArray": [
+        "",
+        "using Models.Interfaces;",
+        "using APSIM.Shared.Utilities;",
+        "using Models.Utilities;",
+        "using Models.Soils;",
+        "using Models.PMF;",
+        "using Models.Core;",
+        "using System;",
+        "using System.Linq;",
+        "",
+        "namespace Models",
+        "{",
+        "    [Serializable] ",
+        "    public class Script : Model",
+        "    {",
+        "        [Link] private Clock Clock;",
+        "        ",
+        "        [Description(\"Crop\")]",
+        "        public IPlant Crop { get; set; }",
+        "        ",
+        "        [Description(\"Harvest Date\")]",
+        "        public DateTime HarvestDate { get; set; }",
+        "        ",
+        "        private bool _complete = false;",
+        "        ",
+        "        [EventSubscribe(\"DoManagement\")]",
+        "        private void OnDoManagement(object sender, EventArgs e)",
+        "        {",
+        "            if ((!_complete) && Clock.Today.Date >= HarvestDate) {",
+        "                Crop.Harvest();",
+        "                Crop.EndCrop();",
+        "                _complete = true;",
+        "            }",
+        "        }",
+        "    }",
+        "}"
+    ],
+    "Parameters": [
+        {
+            "Key": "Crop",
+            "Value": "<undefined>"
+        },
+        {
+            "Key": "HarvestDate",
+            "Value": "01/01/1000"
+        }
+    ],
+    "Name": "ScheduledHarvest of CROP on a specified date",
+    "ResourceName": null,
+    "Children": [],
+    "Enabled": true,
+    "ReadOnly": false
+}

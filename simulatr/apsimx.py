@@ -247,7 +247,12 @@ class ApsimXFileNode:
             ApsimXFileNode: New node.
 
         """
-        fname = os.path.join(ApsimXEngine.data_dir(), f"{name}.json")
+        if os.path.isfile(name):
+            fname = name
+        else:
+            if name.endswith(".json"):
+                name = os.path.splitext(name)[0]
+            fname = os.path.join(ApsimXEngine.data_dir(), f"{name}.json")
         out = cls.from_file(fname, **kwargs)
         if crop_name is not None:
             try:
@@ -1036,6 +1041,8 @@ class ApsimXFile(CropModelFile):
                            soil_src: Optional[str | None] = None,
                            weed_name: Optional[str | None] = None,
                            weed_variety: Optional[str | None] = None,
+                           sow_at_start: Optional[bool] = False,
+                           harvest_at_end: Optional[bool] = False,
                            **kwargs: Any) -> None:
         r"""Finalize the file by setting model parameters, adding model
         actions, and adding any required any required nodes that are
@@ -1050,6 +1057,8 @@ class ApsimXFile(CropModelFile):
             soil_src: Public data source to fetch soil data from.
             weed_name: Name of weed to include.
             weed_variety: Name of weed variety to include.
+            sow_at_start: Sow crop at simulation start.
+            harvest_at_end: Harvest crop at simulation end.
             \*\*kwargs: Additional keyword arguments are treated as
                 parameter key/value pairs.
 
@@ -1067,6 +1076,10 @@ class ApsimXFile(CropModelFile):
             self.add_action_solutes(actions)
         for k, v in kwargs.items():
             self.set(k, v)
+        if sow_at_start and "sow_date" not in kwargs:
+            self.set("sow_date", self.get("start_time"))
+        if harvest_at_end and "harvest_date" not in kwargs:
+            self.set("harvest_date", self.get("end_time"))
         if ((("latitude" in kwargs and "longitude" in kwargs)
              or ("start_time" in kwargs and "end_time" in kwargs))):
             if "weather_file" not in kwargs and not dont_fetch_weather:
@@ -1247,7 +1260,7 @@ class ApsimXFile(CropModelFile):
                 ResourceName=crop_name,
             ),
             ApsimXFileNode.from_data(
-                "AutoSow",  # TODO: Handle cultivar
+                "AutoSow",
                 Enabled=("sow" not in actions),
                 crop_root=crop_root,
             ),
@@ -1665,9 +1678,11 @@ class ApsimXFile(CropModelFile):
         self.disable_parameter_conflicts(name, info=info, node={})
         default = info.get("default", None)
         if isinstance(default, str):
-            if not os.path.isabs(default):
-                default = os.path.join(ApsimXEngine.data_dir, default)
-            default = ApsimXFile(default).contents
+            crop_root = ApsimXFileNode(self.contents)
+            default = ApsimXFileNode.from_data(
+                default,
+                crop_root=crop_root,
+            ).contents
         if not default:
             logger.warning(
                 f"No default node registered for parameter/action "
@@ -1689,6 +1704,8 @@ class ApsimXFile(CropModelFile):
             node["Enabled"] = True
             self.generated = False
         if node:
+            if "CROP" in node["Name"]:
+                ApsimXFileNode(node).specialize_crop(self.formal_crop_name)
             for k, v in info.get("parameter_properties", {}).items():
                 value = getattr(self, v, None)
                 if value is not None:
@@ -3498,10 +3515,6 @@ class ApsimXEngine(CropModelEngine):
                     "fvalid": lambda x: x.get("Description", None) != "Weed",
                 },
                 {
-                    "contains": {"Name": "SowOrHarvestByDate"},
-                    "parameter": "CropName",
-                },
-                {
                     "calls": "Sow",
                     "parameter": "Crop",
                     "fvalid": lambda x: (not x["Name"].endswith(
@@ -3577,27 +3590,19 @@ class ApsimXEngine(CropModelEngine):
         },
         "sow_date": {
             "parent": {"contains": {"Name": "Field"}},
-            "contains": {"Name": "SowOrHarvestByDate"},
+            "fvalid": lambda x: x["Name"].startswith("ScheduledSow"),
             "parameter": "SowingDate",
-            "default": "SowOrHarvestByDate.json",
+            "default": "ScheduledSow",
             "fget": datetime.datetime.fromisoformat,
             "conflicts": ApsimXFile.ACTION_NODES["sow"]["conflicts"],
-            "parameter_properties": {
-                "CropName": "formal_crop_name",
-                "CultivarName": "crop_variety",
-            },
         },
         "harvest_date": {
             "parent": {"contains": {"Name": "Field"}},
-            "contains": {"Name": "SowOrHarvestByDate"},
+            "fvalid": lambda x: x["Name"].startswith("ScheduledHarvest"),
             "parameter": "HarvestDate",
-            "default": "SowOrHarvestByDate.json",
+            "default": "ScheduledHarvest",
             "fget": datetime.datetime.fromisoformat,
             "conflicts": ApsimXFile.ACTION_NODES["harvest"]["conflicts"],
-            "parameter_properties": {
-                "CropName": "formal_crop_name",
-                "CultivarName": "crop_variety",
-            },
         },
     }
 

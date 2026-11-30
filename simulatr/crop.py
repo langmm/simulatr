@@ -211,6 +211,12 @@ class CropModelEngine(BaseModelEngine):
             examples=[datetime.datetime.fromisoformat("1991-11-05")],
             description="Date that the crop should be harvested "
                         "(ISO 8601 format).")
+    sow_at_start: Optional[bool] = Field(
+        default=False,
+        description="Sow the crop at the simulation start time")
+    harvest_at_end: Optional[bool] = Field(
+        default=False,
+        description="Harvest the crop at the simulation end time")
     season_length: Optional[int | float | datetime.timedelta
                             | SkipJsonSchema[None]] = SimulatorFieldInfo(
         default=None,
@@ -224,16 +230,18 @@ class CropModelEngine(BaseModelEngine):
         default=None,
         server_default=None,
         examples=[1991],
-        description="Year to use to get weather data.",
+        description="Year to use to fetch weather/soil data.",
         zero_indicates_null=True)
     latitude: Optional[float | SkipJsonSchema[None]] = SimulatorFieldInfo(
         default=None,
         examples=[40.1164],
-        description="Field latitude to use to get weather data (degrees).")
+        description="Field latitude to use to fetch weather/soil data "
+                    "(degrees).")
     longitude: Optional[float | SkipJsonSchema[None]] = SimulatorFieldInfo(
         default=None,
         examples=[-88.2434],
-        description="Field longitude to use to get weather data (degrees).")
+        description="Field longitude to use to fetch weather/soil data "
+                    "(degrees).")
     field_area: Optional[float | SkipJsonSchema[None]] = SimulatorFieldInfo(
         default=None,
         examples=[1.0],
@@ -295,6 +303,10 @@ class CropModelEngine(BaseModelEngine):
         if not (self.crop_name or kwargs.get("crop_name", None)):
             raise ValueError("Either model_file or crop_name must "
                              "be provided")
+        if self.sow_at_start and self.sow_date is None:
+            self.sow_date = self.start_time
+        if self.harvest_at_end and self.harvest_date is None:
+            self.harvest_date = self.end_time
         return super().create_model_file(**kwargs)
 
     def update_model_file(self) -> None:
@@ -343,6 +355,10 @@ class CropModelEngine(BaseModelEngine):
             setattr(self, param, new_file)
             logger.info(
                 f"Downloaded {category} data: \"{new_file}\"")
+        if self.sow_at_start and self.sow_date is None:
+            self.sow_date = self.start_time
+        if self.harvest_at_end and self.harvest_date is None:
+            self.harvest_date = self.end_time
         if self.sow_date is not None:
             self.actions.pop("sow", None)
         if self.harvest_date is not None:

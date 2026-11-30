@@ -26,32 +26,32 @@
         "        ",
         "        [Description(\"Crop\")]",
         "        public IPlant Crop { get; set; }",
-        "",
+        "        ",
         "        [Display(Type = DisplayType.CultivarName)]",
         "        [Description(\"Cultivar to be sown\")]",
         "        public string CultivarName { get; set; }",
-        "",
+        "        ",
         "        [Description(\"Start of sowing window (d-mmm)\")]",
         "        public string StartDate { get; set; }",
-        "",
+        "        ",
         "        [Description(\"End of sowing window (d-mmm)\")]",
         "        public string EndDate { get; set; }",
-        "",
+        "        ",
         "        [Description(\"Minimum extractable soil water for sowing (mm)\")]",
         "        public double MinESW { get; set; }",
-        "",
+        "        ",
         "        [Description(\"Accumulated rainfall required for sowing (mm)\")]",
         "        public double MinRain { get; set; }",
-        "",
+        "        ",
         "        [Description(\"Duration of rainfall accumulation (d)\")]",
         "        public int RainDays { get; set; }",
-        "",
+        "        ",
         "        [Description(\"Sowing depth (mm)\")]",
         "        public double SowingDepth { get; set; }",
-        "",
+        "        ",
         "        [Description(\"Row spacing (mm)\")]",
         "        public double RowSpacing { get; set; }",
-        "",
+        "        ",
         "        [Description(\"Plant population (/m2)\")]",
         "        public double Population { get; set; }",
         "        ",
@@ -102,6 +102,9 @@
         "                MathUtilities.Sum(waterBalance.ESW) > MinESW &&",
         "                accumulatedRain.Sum > MinRain)",
         "            {",
+        "                if (CultivarName == \"<undefined>\") {",
+        "                    CultivarName = Crop.CultivarNames[0];",
+        "                }",
         "                if (Density > 0) {",
         "                    Population = Density * zone.Area;",
         "                }",
@@ -114,7 +117,11 @@
     "Parameters": [
         {
             "Key": "Crop",
-            "Value": "Wheat"
+            "Value": "<undefined>"
+        },
+        {
+            "Key": "CultivarName",
+            "Value": "<undefined>"
         },
         {
             "Key": "StartDate",
@@ -135,10 +142,6 @@
         {
             "Key": "RainDays",
             "Value": "7"
-        },
-        {
-            "Key": "CultivarName",
-            "Value": "Hartog"
         },
         {
             "Key": "SowingDepth",

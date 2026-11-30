@@ -1,7 +1,6 @@
 import os
 import uuid
 import shutil
-import datetime
 from typing import Optional
 import pytest
 from simulatr.data import FileMeta, BaseSoilFile
@@ -290,23 +289,23 @@ class TestDataBase:
 
     @pytest.fixture(scope="class")
     @classmethod
-    def latitude(cls, data_cls):
+    def latitude(cls, data_cls, default_latitude):
         r"""float: Test latitude."""
         if "latitude" in data_cls.STATIC_PARAMETERS:
             return None  # data_cls.STATIC_PARAMETERS["latitude"]
-        return 40.1164
+        return default_latitude
 
     @pytest.fixture(scope="class")
     @classmethod
-    def longitude(cls, data_cls):
+    def longitude(cls, data_cls, default_longitude):
         r"""float: Test longitude."""
         if "longitude" in data_cls.STATIC_PARAMETERS:
             return None  # data_cls.STATIC_PARAMETERS["longitude"]
-        return -88.2434
+        return default_longitude
 
     @pytest.fixture(scope="class")
     @classmethod
-    def start_date(cls, data_cls):
+    def start_date(cls, data_cls, default_start_date):
         r"""datetime.date: Start date."""
         if "start_date" in data_cls.STATIC_PARAMETERS:
             return None  # data_cls.STATIC_PARAMETERS["start_date"]
@@ -314,11 +313,11 @@ class TestDataBase:
             return data_cls.DEFAULT_DATE_RANGE[0]
         if data_cls.DEFAULT_EXTERNAL_TYPE:
             return data_cls.DEFAULT_EXTERNAL_TYPE.DEFAULT_DATE_RANGE[0]
-        return datetime.date(year=2020, month=3, day=1)
+        return default_start_date
 
     @pytest.fixture(scope="class")
     @classmethod
-    def end_date(cls, data_cls):
+    def end_date(cls, data_cls, default_end_date):
         r"""datetime.date: End date."""
         if "end_date" in data_cls.STATIC_PARAMETERS:
             return None  # data_cls.STATIC_PARAMETERS["end_date"]
@@ -326,7 +325,7 @@ class TestDataBase:
             return data_cls.DEFAULT_DATE_RANGE[1]
         if data_cls.DEFAULT_EXTERNAL_TYPE:
             return data_cls.DEFAULT_EXTERNAL_TYPE.DEFAULT_DATE_RANGE[1]
-        return datetime.date(year=2020, month=11, day=30)
+        return default_end_date
 
     @pytest.fixture(scope="class")
     @classmethod

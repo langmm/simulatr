@@ -545,18 +545,43 @@ class ServeCli(SimulatrCliSubparser):
             "--allow-shutdown", action="store_true",
             help="Include an endpoint to allow shutdown from the client",
         )
+        parser.add_argument(
+            "--data-dir", type=str, default=None,
+            help="Directory that should be used to store data")
+        parser.add_argument(
+            "--disable-downloads", action="store_true",
+            help="Disable downloads")
         super().add_arguments(parser)
 
     def __call__(self, args):
         r"""Invoke the instance."""
         from .server import run_server
-        run_server(
-            args.simulator,
+        kwargs = dict(
             host=args.host, port=args.port,
             log_file=args.log_file,
             log_level=args.log_level,
             allow_shutdown=args.allow_shutdown,
         )
+        if args.data_dir or args.disable_downloads:
+            from .data import FileMeta
+            categories = list(FileMeta._registry.keys())
+
+            def fake_download_data(*args, **kwargs):
+                raise RuntimeError("Download called")
+
+            for category in categories:
+                for k, v in FileMeta.get_registry(category).items():
+                    if not hasattr(v, "DEFAULT_CACHE_DIR"):
+                        continue
+                    if args.data_dir:
+                        setattr(v, "DEFAULT_CACHE_DIR",
+                                args.data_dir)
+                    if args.disable_downloads:
+                        setattr(v, "download_and_save_data",
+                                fake_download_data)
+            run_server(args.simulator, **kwargs)
+        else:
+            run_server(args.simulator, **kwargs)
 
 
 class N8NCli(SimulatrCliSubparser):

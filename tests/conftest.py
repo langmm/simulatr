@@ -4,6 +4,7 @@ import pytest
 import os
 import contextlib
 import shutil
+import datetime
 from simulatr.data import FileMeta
 from simulatr.utils import promptuser_boolean
 from yggdrasil_rapidjson import units as rj_units
@@ -72,13 +73,13 @@ def simulator_data_classes() -> list:
 
 
 @pytest.fixture(scope="session")
-def alternate_data_dir() -> str:
+def alternate_data_dir(data_dir) -> str:
 
     def fake_download_data(*args, **kwargs):
         raise RuntimeError("Download called")
 
     @contextlib.contextmanager
-    def _alternate_data_dir(altdir, categories=None,
+    def _alternate_data_dir(altdir=data_dir, categories=None,
                             skip_keys=None, download_disabled=False):
         if skip_keys is None:
             skip_keys = []
@@ -345,3 +346,25 @@ def sample_locations():
 
     """
     return _sample_locations
+
+
+@pytest.fixture(scope="session")
+def default_latitude():
+    return 40.1164
+
+
+@pytest.fixture(scope="session")
+def default_longitude():
+    return -88.2434
+
+
+@pytest.fixture(scope="session")
+def default_start_date():
+    r"""datetime.date: Start date."""
+    return datetime.date(year=2020, month=3, day=1)
+
+
+@pytest.fixture(scope="session")
+def default_end_date():
+    r"""datetime.date: End date."""
+    return datetime.date(year=2020, month=11, day=30)

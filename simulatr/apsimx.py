@@ -31,6 +31,7 @@ from .base import (
     SimulatorNotInstalled,
     ModelOperation,
     SimulatorFieldInfo,
+    BaseModelFile,
 )
 from .data import (
     ParameterCalculator,
@@ -39,7 +40,7 @@ from .data import (
     BaseWeatherFile, BaseSoilFile,
     NASAPOWERWeatherFile,
     SoilMatFile,
-    # ISRICSoilGridsFile,
+    ISRICSoilGridsFile,
 )
 from .crop import (
     CropModelFile,
@@ -476,6 +477,22 @@ class ApsimXFileNode:
         for x in self.children:
             x.specialize_crop(crop_name, parameter_name=parameter_name,
                               placeholder=placeholder)
+
+    def specialize_weed(self, weed_name: str,
+                        parameter_name: str = "WeedName",
+                        placeholder: str = "WEED") -> None:
+        r"""Specialize the weed referenced by the node.
+
+        Args:
+            weed_name: Name of weed crop to specialize.
+            parameter_name: Parameter name where the weed name is
+                stored.
+            placeholder: Placeholder to replace.
+
+        """
+        return self.specialize_crop(
+            weed_name, parameter_name=parameter_name,
+            placeholder=placeholder)
 
     def has_parameter(self, name: str | set) -> bool:
         r"""Check if the node has a parameter of a given name.
@@ -998,7 +1015,7 @@ class ApsimXFile(CropModelFile):
         """
         weed_name = self.validate_crop_name(weed_name)
         if self.get("weed_name", None) is not None:
-            assert self.get("weed_name") == weed_name
+            assert self.get("weed_name") == weed_name.lower()
             return
         if weed_variety is None:
             weed_varieties = self.available_cultivars(weed_name)
@@ -1026,9 +1043,7 @@ class ApsimXFile(CropModelFile):
                 )
             ]
             soil["Children"].append(weed_soil)
-            root.specialize_crop(weed_name,
-                                 parameter_name="WeedName",
-                                 placeholder="WEED")
+            root.specialize_weed(weed_name)
         self.set("weed_name", weed_name)
         self.set("weed_variety", weed_variety)
 
@@ -1343,10 +1358,22 @@ class ApsimXFile(CropModelFile):
             return cls.from_example(src, **kwargs)
         return super().create_from_parameters(**kwargs)
 
+    @BaseModelFile.parameter_property
+    def weed_name(self) -> str:
+        r"""str: Weed name."""
+        return ""
+
     @property
     def formal_crop_name(self) -> str:
         r"""str: Crop name used for resources."""
         return self.validate_crop_name(self.crop_name)
+
+    @property
+    def formal_weed_name(self) -> str:
+        r"""str: Weed name used for resources."""
+        if not self.weed_name:
+            return ""
+        return self.validate_crop_name(self.weed_name)
 
     def _get_external_name(self, name: str) -> str:
         r"""Get the external variable name from the internal variable
@@ -1363,6 +1390,9 @@ class ApsimXFile(CropModelFile):
         #   _SIMULATOR_FIELD_ANNOTATIONS?
         if name.startswith(f"[{self.formal_crop_name}]"):
             return name.replace(f"[{self.formal_crop_name}]", "[CROP]")
+        if ((self.formal_weed_name
+             and name.startswith(f"[{self.formal_weed_name}]"))):
+            return name.replace(f"[{self.formal_weed_name}]", "[WEED]")
         return name
 
     def _get_internal_name(self, name: str) -> str:
@@ -1380,6 +1410,9 @@ class ApsimXFile(CropModelFile):
             if name.startswith("[CROP]"):
                 return name.replace("[CROP]",
                                     f"[{self.formal_crop_name}]")
+            if name.startswith("[WEED]") and self.format_weed_name:
+                return name.replace("[WEED]",
+                                    f"[{self.formal_weed_name}]")
             return name
         node = self.find_parameter(name, required=True)
         if "parameter" in info:
@@ -1706,6 +1739,8 @@ class ApsimXFile(CropModelFile):
         if node:
             if "CROP" in node["Name"]:
                 ApsimXFileNode(node).specialize_crop(self.formal_crop_name)
+            if "WEED" in node["Name"] and self.formal_weed_name:
+                ApsimXFileNode(node).specialize_weed(self.formal_weed_name)
             for k, v in info.get("parameter_properties", {}).items():
                 value = getattr(self, v, None)
                 if value is not None:
@@ -2531,7 +2566,6 @@ class ApsimXSoilFile(BaseSoilFile):
     NAME: ClassVar[str] = "apsimx_soil"
     DESC: ClassVar[str] = "ApsimX Soil"
     DEFAULT_EXTERNAL_TYPE: ClassVar[type] = SoilMatFile
-    # DEFAULT_EXTERNAL_TYPE: ClassVar[type] = ISRICSoilGridsFile
     _default_ext: ClassVar[str] = ".json"
     INDEPENDENT_PARAMETERS: ClassVar[List[str]] = [
         "Thickness",
@@ -2677,6 +2711,14 @@ class ApsimXSoilFile(BaseSoilFile):
     ]
     _curveparam_a: ClassVar[float] = 0.0
     _curveparam_b: ClassVar[float] = 0.2
+
+    @staticmethod
+    def _on_registration(cls):
+        r"""Handle registration."""
+        if SoilMatFile.URL is None:
+            # Fallback to SoilGrids if the URL is not set
+            cls.DEFAULT_EXTERNAL_TYPE = ISRICSoilGridsFile
+        return BaseSoilFile._on_registration(cls)
 
     @classmethod
     def from_file_and_prev(cls, fname: str, prev: dict):
@@ -3607,7 +3649,7 @@ class ApsimXEngine(CropModelEngine):
     }
 
     weed_name: Optional[str | SkipJsonSchema[None]] = ApsimXNodeFieldInfo(
-        default=None, server_default=None, examples=["Oats"],
+        default=None, server_default=None, examples=["oats"],
         description="Name of the weed that will be simulated",
         node_description={
             "anyOf": [

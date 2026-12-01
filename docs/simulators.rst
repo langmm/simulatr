@@ -1,6 +1,6 @@
-========
-Models
-========
+==========
+Simulators
+==========
 
 .. toctree::
    :maxdepth: 2

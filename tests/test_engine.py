@@ -148,7 +148,7 @@ class TestModelEngine(TestBase):
     def reusable_instance_all_actions(cls, simulator_cls, new_instance):
         kws = {
             "crop_name": "Wheat",
-            "weed_name": "Oats",
+            "weed_name": "oats",
             "model_suffix": "-AllActions",
             "actions": sorted(list(
                 simulator_cls.AVAILABLE_ACTION_MAP.keys())),
@@ -254,10 +254,7 @@ class TestModelEnv(TestBase):
                      action_instance_kwargs):
 
         @contextlib.contextmanager
-        def _new_instance(model_file=None, **kwargs):
-            if (("model_file" not in kwargs
-                 and "crop_name" not in kwargs)):
-                kwargs["model_file"] = example_model
+        def _new_instance(**kwargs):
             for k, v in action_instance_kwargs.items():
                 kwargs.setdefault(k, v)
             env = simulator_cls(**kwargs)
@@ -364,6 +361,18 @@ class TestModelEnv(TestBase):
             atol=0.1
         )
         assert prompt.parse_action_response("Invalid response") is None
+
+    def test_create_interactive_for_human(self, simulator_cls,
+                                          default_instance_kwargs):
+        env = simulator_cls.create_interactive_for_human(
+            **default_instance_kwargs
+        )
+        try:
+            obs, info = env.reset()
+            obs, reward, terminated, truncated, info = env.step((0, 0))
+        finally:
+            env.close()
+            env.model.cleanup(remove_output=True)
 
 
 ##########################################################
@@ -641,10 +650,23 @@ class TestApsimXEngine(TestModelEngine):
 class TestApsimXEnv(TestModelEnv):
     r"""Test use of ApsimXEnv for exclusive, discrete actions."""
 
+    # These are the options shown in the documentation in docs/usage.rst
+    # @pytest.fixture(scope="class", params=[
+    #     dict(crop_name="Wheat", intervention_interval=14),
+    #     dict(crop_name="Wheat",
+    #          revenue_var={"name": "[CROP].Grain.Total.Wt", "cost": 0.5}),
+    #     dict(crop_name="Wheat", num_levels=0, exclusive=False),
+    # ])
+    # @classmethod
+    # def default_instance_kwargs(cls, request):
+    #     return request.param
+
     @pytest.fixture(scope="class")
     @classmethod
-    def default_instance_kwargs(cls):
+    def default_instance_kwargs(cls, example_model):
         return {
+            # "crop_name": "Wheat",
+            "model_file": example_model,
             "start_time": datetime.datetime(year=1981, month=1, day=1),
             "end_time": datetime.datetime(year=1981, month=12, day=31),
         }

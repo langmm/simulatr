@@ -65,6 +65,8 @@ jobs:
           environments: dev
       - name: Build docs
         run: pixi run -e dev docs
+      - name: Run the doc tests
+        run: pixi run -e dev doctest
 
   all_tests_passed:
     runs-on: ubuntu-latest
@@ -73,8 +75,8 @@ jobs:
     if: always()
     steps:
       - name: All tests ok
-        if: ${{ !(contains(needs.*.result, 'failure')) }}
+        if: ${{ !(contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
         run: exit 0
       - name: Some tests failed
-        if: ${{ contains(needs.*.result, 'failure') }}
+        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
         run: exit 1

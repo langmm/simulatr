@@ -3,6 +3,8 @@
 ## In progress
 - Fill in missing or incomplete docstrings in the BaseSchedule, ModelOperation, and ModelSchedule classes in simulatr/base.py
 - Update pixi tasks to split dev dependencies between test, doc, and conda (lint?)
+- Verify code in documentation in valid
+- Update changelog to use git-cliff and add hooks for checking commit format
 
 ## General
 
@@ -11,7 +13,6 @@
   - Generation of soil profile
   - Setter for derived properties
   - Class defined value indicating missing data (so it can be replaced with NAN)
-- [ ] Fix readme inclusion in PyPI description
 - [ ] Improve human readable prompt for CLI and fix set/get description
 - [ ] Add lookup for crop costs from USDA NASS public API and plot that for intercrop comparison of yield
 - [ ] Update crop panel to go over two years to allow for variation in crop sowing times base on weather

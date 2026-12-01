@@ -32,21 +32,29 @@ simulatr = { path = ".", editable = true }
 [feature.dev.dependencies]
 conda-index = "*"
 flake8 = "*"
+gh = "*"
+git = "*"
 git-changelog = "*"
+git-cliff = "*"
 myst-parser = "*"
+numpydoc = "*"
 pytest = "*"
 pytest-cov = "*"
 python-build = "*"
 sphinx = "*"
+sphinx-book-theme = "*"
+sphinx-copybutton = "*"
 tox = "*"
 
 [feature.dev.tasks]
 test = { cmd = "pytest", description = "Run the test suite" }
 lint = { cmd = "flake8 simulatr tests", description = "Lint the codebase" }
-docs = { cmd = "sphinx-build docs docs/_build", description = "Build the documentation" }
+docs = { cmd = "sphinx-build docs docs/_build", description = "Build the documentation", env = { PYTHONNOUSERSITE = "1" } }
+doctest = { cmd = "sphinx-build -b doctest docs docs/_build/doctest", description = "Run documentation doctests", env = { PYTHONNOUSERSITE = "1" } }
 changelog = {
-    cmd = "git-changelog",
-    description = "Update the change log"
+    # cmd = "git-cliff --unreleased --bump --prepend",
+    cmd = "git-cliff dd86e493e3821a7ef12b60ba0f334159dc67c07f..HEAD --bump --prepend",
+    description = "Update the change log",
 }
 build-conda = {
     cmd = "pixi publish --path recipe --target-dir build",
@@ -67,6 +75,11 @@ run-docker-server = {
     ],
     description = "Run a docker container launching a simulator server",
 }
+setup-hooks = {
+    description = "Enable the tracked git hooks in githooks/",
+    cmd = "git config core.hooksPath githooks",
+}
+
 
 [feature.apsimx.dependencies]
 dotnet = ">=10.0.0,<11.0.0"

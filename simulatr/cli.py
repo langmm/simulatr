@@ -563,23 +563,11 @@ class ServeCli(SimulatrCliSubparser):
             allow_shutdown=args.allow_shutdown,
         )
         if args.data_dir or args.disable_downloads:
-            from .data import FileMeta
-            categories = list(FileMeta._registry.keys())
-
-            def fake_download_data(*args, **kwargs):
-                raise RuntimeError("Download called")
-
-            for category in categories:
-                for k, v in FileMeta.get_registry(category).items():
-                    if not hasattr(v, "DEFAULT_CACHE_DIR"):
-                        continue
-                    if args.data_dir:
-                        setattr(v, "DEFAULT_CACHE_DIR",
-                                args.data_dir)
-                    if args.disable_downloads:
-                        setattr(v, "download_and_save_data",
-                                fake_download_data)
-            run_server(args.simulator, **kwargs)
+            from . import temporary_data_dir
+            with temporary_data_dir(
+                    data_dir=args.data_dir,
+                    disable_downloads=args.disable_downloads):
+                run_server(args.simulator, **kwargs)
         else:
             run_server(args.simulator, **kwargs)
 

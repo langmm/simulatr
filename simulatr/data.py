@@ -906,6 +906,11 @@ class BaseDataFile(BaseFile):
         return True
 
     @classmethod
+    def is_installed(cls) -> bool:
+        r"""bool: Check if the data interface is installed."""
+        return cls.tools_installed()
+
+    @classmethod
     def parameter_calculation(cls, name: str, *args: str,
                               optional: List[str] = None) -> Callable:
         r"""Decorator for a BaseFile method that calculates a parameter
@@ -4327,6 +4332,13 @@ class SoilMatFile(BaseSoilFile):
                 setattr(cls, k, copy.deepcopy(getattr(
                     ISRICSoilGridsFile, k)))
         BaseSoilFile._on_registration(cls)
+
+    @classmethod
+    def is_installed(cls) -> bool:
+        r"""bool: Check if the data interface is installed."""
+        if cls.URL is None:
+            return False
+        return super().is_installed()
 
     @classmethod
     def empty_contents(cls):

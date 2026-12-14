@@ -66,10 +66,28 @@ def data_dir() -> str:
 
 
 @pytest.fixture(scope="session")
-def simulator_data_classes() -> list:
+def simulator_names() -> list:
+    r"""list: Name of simulators."""
+    from simulatr import registered_simulators
+    return registered_simulators()
+
+
+@pytest.fixture(scope="session")
+def simulator_data_classes(simulator_names) -> list:
     r"""list: Names of data classes associated with simulators."""
-    # TODO: Do this dynamically
-    return ["apsimx_met", "apsimx_soil"]
+    out = []
+    if 'dssat' not in simulator_names:
+        # Hack to allow inclusion of dssat files without simulator
+        simulator_names = simulator_names + ['dssat']
+    for category, classes in FileMeta.get_registry().items():
+        if category in ["input", "output"]:
+            continue
+        for k, v in classes.items():
+            if k is None:
+                continue
+            if k.startswith(tuple(simulator_names)):
+                out.append(k)
+    return out
 
 
 @pytest.fixture(scope="session")

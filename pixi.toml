@@ -86,6 +86,16 @@ dotnet = ">=10.0.0,<11.0.0"
 gtk3 = "*"
 git = "*"
 
+[feature.dssat.dependencies]
+cmake = "*"
+make = "*"
+fortran-compiler = "*"
+git = "*"
+chardet = "<6.0.0"  # DSSATTools add chardet, but requests requires this
+
+[feature.dssat.pypi-dependencies]
+DSSATTools = ">=3.0.0"
+
 [feature.py311.dependencies]
 python = "3.11.*"
 
@@ -103,6 +113,6 @@ py311 = ["dev", "py311", "apsimx"]
 py312 = ["dev", "py312", "apsimx"]
 py313 = ["dev", "py313", "apsimx"]
 py314 = ["dev", "py314", "apsimx"]
-default = ["dev", "py313", "apsimx"]
-dev = ["dev", "py313", "apsimx"]
+default = ["dev", "py313", "apsimx", "dssat"]
+dev = ["dev", "py311", "apsimx", "dssat"]
 prod = ["py313", "apsimx"]

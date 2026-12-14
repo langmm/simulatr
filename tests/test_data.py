@@ -221,6 +221,8 @@ class TestDataBase:
                 pytest.skip(
                     f"Not all of the required tools are "
                     f"installed: {out.REQUIRED_OPTIONAL_PACKAGES}")
+            if not out.is_installed():
+                pytest.skip("Interface is not installed")
             return out
 
         return _get_data_cls
@@ -501,7 +503,8 @@ class TestDataBaseNoDownload(TestDataBase):
     def test_from_compatible(self, data_cls, data_dir,
                              name_compatible, get_example_data,
                              compare_bytes_files,
-                             assert_nested_allclose):
+                             assert_nested_allclose,
+                             simulator_data_classes):
         r"""Test creation of file from a compatible file type."""
         compatible_example = get_example_data(name_compatible)
         compatible_example_result = get_example_data(
@@ -525,7 +528,9 @@ class TestDataBaseNoDownload(TestDataBase):
                 )
             elif data_cls.NAME == name_compatible:
                 pass
-            elif data_cls.NAME != "apsimx_soil":
+            elif data_cls.NAME not in simulator_data_classes:
+                pass
+            elif name_compatible in simulator_data_classes:
                 pass
             elif promptuser_boolean(
                     f"Create data for conversion from {name_compatible} "
@@ -621,7 +626,7 @@ class TestDataBaseNoDownload(TestDataBase):
 ##########################################################
 
 @parametrize_data("weather")
-class TestWeatherDate(TestDataBaseNoDownload):
+class TestWeatherData(TestDataBaseNoDownload):
 
     __test__ = True
     _category = "weather"
@@ -635,7 +640,7 @@ class TestWeatherDate(TestDataBaseNoDownload):
 
 
 @parametrize_data("weather", for_download=True)
-class TestWeatherDateDownload(TestDataDownload):
+class TestWeatherDataDownload(TestDataDownload):
 
     __test__ = True
     _category = "weather"

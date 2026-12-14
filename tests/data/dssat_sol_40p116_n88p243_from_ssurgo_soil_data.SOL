@@ -1,0 +1,13 @@
+*SOILS: General DSSAT Soil Input File
+
+*0000000000  -99         L       152 Generated                                                       
+@SITE        COUNTRY          LAT     LONG SCS FAMILY
+ -99         -99           40.116  -88.243 -99                                                             
+@ SCOM  SALB  SLU1  SLDR  SLRO  SLNF  SLPF  SMHB  SMPX  SMKE
+   -99   -99   -99   -99   -99   -99   -99   -99   -99   -99
+@  SLB  SLMH  SLLL  SDUL  SSAT  SRGF  SSKS  SBDM  SLOC  SLCL  SLSI  SLCF  SLNI  SLHW  SLHB  SCEC  SADC
+    23 -99   0.077 0.121 0.130   -99  0.51  1.75  0.73  25.0  40.0   -99   -99   7.6   -99  13.4   -99
+   152 -99   0.072 0.108 0.110   -99  0.51  1.80  0.35  27.5  34.5   -99   -99   7.8   -99  14.6   -99
+@  SLB  SLPX  SLPT  SLPO CACO3  SLAL  SLFE  SLMN  SLBS  SLPA  SLPB  SLKE  SLMG  SLNA  SLSU  SLEC  SLCA
+    23   -99   -99   -99   -99   -99   -99   -99   -99   -99   -99   -99   -99   -99   -99   -99   -99
+   152   -99   -99   -99   -99   -99   -99   -99   -99   -99   -99   -99   -99   -99   -99   -99   -99

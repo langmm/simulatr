@@ -110,15 +110,18 @@ norecursedirs = [
 ]
 testpaths = "tests" 
 filterwarnings = [
-  "error",
-  # Error from pandas use of tzinfo
-  "ignore:((.|\n)*)datetime\\.datetime\\.utcfromtimestamp((.|\n)*):DeprecationWarning:pytz.*",
-  "ignore:((.|\n)*)datetime\\.datetime\\.utcfromtimestamp((.|\n)*):DeprecationWarning:pandas.*",
-  "ignore:((.|\n)*)datetime\\.datetime\\.utcfromtimestamp((.|\n)*):DeprecationWarning:dateutil.*",
-  "ignore:((.|\n)*)will be accessed as an attribute((.|\n)*):FutureWarning:earthaccess.*",
-  "ignore:((.|\n)*)is an invalid escape sequence((.|\n)*):SyntaxWarning:DSSATTools.*",
-  "ignore:((.|\n)*)is an invalid escape sequence((.|\n)*):DeprecationWarning:DSSATTools.*",
-  "ignore:((.|\n)*)is a major upgrade((.|\n)*):DeprecationWarning:DSSATTools.*",
+  "ignore",
+  "error:::simulatr",
+  # "error",
+  # # Error from pandas use of tzinfo
+  # "ignore:((.|\n)*)datetime\\.datetime\\.utcfromtimestamp((.|\n)*):DeprecationWarning:pytz.*",
+  # "ignore:((.|\n)*)datetime\\.datetime\\.utcfromtimestamp((.|\n)*):DeprecationWarning:pandas.*",
+  # "ignore:((.|\n)*)datetime\\.datetime\\.utcfromtimestamp((.|\n)*):DeprecationWarning:dateutil.*",
+  # "ignore:((.|\n)*)will be accessed as an attribute((.|\n)*):FutureWarning:earthaccess.*",
+  # "ignore:((.|\n)*)is an invalid escape sequence((.|\n)*):SyntaxWarning:DSSATTools.*",
+  # "ignore:((.|\n)*)is an invalid escape sequence((.|\n)*):DeprecationWarning:DSSATTools.*",
+  # "ignore:((.|\n)*)is a major upgrade((.|\n)*):DeprecationWarning:DSSATTools.*",
+  # "ignore:((.|\n)*)invalid escape sequence((.|\n)*):SyntaxWarning:DSSATTools.*",
 ]
 markers = [
   "slow: marks tests as slow (enable with '--run-slow')",

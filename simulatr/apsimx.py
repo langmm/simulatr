@@ -819,6 +819,21 @@ class ApsimXFile(CropModelFile):
         }
         for k in ["fertilize", "nitrogen", "calcium", "phosphorus"]
     })
+    CROP_CATEGORIES: ClassVar[dict] = {
+        "tree": ["Gliricidia", "Pinus", "Eucalyptus"],
+        "legume": ["Soybean", "Chickpea", "Peanut", "Mungbean"],
+        "oilseed": ["Canola", "Peanut", "Soybean", "OilPalm"],
+        "cereal": ["Wheat", "Maize", "Oats", "Barley", "Sorghum"],
+        "cover": ["WhiteClover", "RedClover", "Mungbean", "Lucerne"],
+        "forage": [
+            "PlantainForage", "WhiteClover", "RedClover",
+            "Chicory", "Lucerne",
+        ],
+        "root": [
+            "FodderBeet",  # Check that root is the part used
+            "Potato",
+        ],
+    }
 
     @readonly_cached_property
     def parameter_nodes(self) -> dict:
@@ -841,32 +856,9 @@ class ApsimXFile(CropModelFile):
             for x in category:
                 iout = cls.available_crops(x)
                 out += [k for k in iout if k not in out]
-            return out
-        if category == "tree":
-            return ["Gliricidia", "Pinus", "Eucalyptus"]
-        elif category == "legume":
-            return ["Soybean", "Chickpea", "Peanut", "Mungbean"]
-        elif category == "oilseed":
-            return ["Canola", "Peanut", "Soybean", "OilPalm"]
-        elif category == "cereal":
-            return [
-                "Wheat", "Maize", "Oats", "Barley", "Sorghum",
-            ]
-        elif category == "cover":
-            return [
-                "WhiteClover", "RedClover",
-                "Mungbean", "Lucerne",
-            ]
-        elif category == "forage":
-            return [
-                "PlantainForage", "WhiteClover", "RedClover",
-                "Chicory", "Lucerne",
-            ]
-        elif category == "root":
-            return [
-                "FodderBeet",  # Check that root is the part used
-                "Potato",
-            ]
+            return sorted(out)
+        if category in cls.CROP_CATEGORIES:
+            return sorted(cls.CROP_CATEGORIES[category])
         elif category is not None:
             raise NotImplementedError(category)
         resources_dir = os.path.join(
@@ -898,7 +890,7 @@ class ApsimXFile(CropModelFile):
             if name in exclude or name.startswith("AGP"):
                 continue
             out.append(name)
-        return out
+        return sorted(out)
 
     @classmethod
     def available_cultivars(cls, crop_name: str) -> List[str]:
@@ -945,7 +937,7 @@ class ApsimXFile(CropModelFile):
             ]
         for k in skip:
             out.remove(k)
-        return out
+        return sorted(out)
 
     @classmethod
     def find_example(cls, crop_name: str) -> str:

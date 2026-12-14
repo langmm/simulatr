@@ -46,7 +46,8 @@ class TestApsimX:
             "harvest_at_end": True,
           },
          "SimpleWheatScheduledSowHarvest.Report.csv.expected"),
-        ({"crop_name": "Wheat", "weed_name": "Oats"},
+        ({"crop_name": "Wheat", "weed_name": "Oats",
+          "weed_variety": "Drummond"},
          "WheatOatsWeed.Report.csv.expected"),
         ("SimpleWheatUnmanagedChampaign.apsimx", None),
         ({

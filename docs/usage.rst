@@ -51,8 +51,8 @@ Generating a new file from a crop name
 .. testoutput::
    :options: +ELLIPSIS
 
-   ['PlantainForage', 'Barley', ..., 'Wheat']
-   ['Amarok', ..., 'AGP_FAST']
+   ['Barley', ..., 'WinterCereal']
+   ['AGP_FAST', ..., 'Zyatt']
    Wheat-Hartog-Generated.apsimx
    wheat
 

@@ -54,6 +54,8 @@ jobs:
       - name: Run tests
         run: pixi run -e ${{ matrix.pixi-environment }} test -sv --log-cli-level=INFO
         timeout-minutes: 10
+      - name: Run the doc tests
+        run: pixi run -e ${{ matrix.pixi-environment }} doctest
 
   docs:
     name: Build the docs
@@ -65,8 +67,6 @@ jobs:
           environments: dev
       - name: Build docs
         run: pixi run -e dev docs
-      - name: Run the doc tests
-        run: pixi run -e dev doctest
 
   all_tests_passed:
     runs-on: ubuntu-latest

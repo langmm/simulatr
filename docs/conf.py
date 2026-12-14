@@ -50,8 +50,8 @@ autodoc_default_options = {
     "undoc-members": True,
     "show-inheritance": True,
 }
-napoleon_google_docstring = False
-napoleon_numpy_docstring = True
+napoleon_google_docstring = True
+napoleon_numpy_docstring = False
 napoleon_use_rtype = True
 napoleon_use_param = True
 

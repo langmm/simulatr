@@ -33,7 +33,7 @@
     "Parameters": [
         {
             "Key": "Crop",
-            "Value": "Wheat"
+            "Value": "<undefined>"
         }
     ],
     "Name": "AutoHarvest CROP",

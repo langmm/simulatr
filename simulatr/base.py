@@ -1,33 +1,36 @@
+r"""Core abstractions for simulator files, engines, and environments."""
+
 import os
 import re
 import json
+import time
 import copy
-import uuid
 import logging
 import pprint
 import datetime
 import contextlib
 import itertools
 from collections import defaultdict
+from collections.abc import Mapping, MutableMapping
 from abc import ABC, abstractmethod
 from typing import (
-    Optional, Union, Dict, List, Tuple, Any, Callable, Iterator, ClassVar,
+    Optional, Union, Dict, List, Tuple, Any, Iterator, ClassVar,
+    Literal,
 )
-from functools import cached_property
 import numpy as np
 import gymnasium as gym
 from pydantic import (
     BaseModel, ConfigDict, Field, PrivateAttr, model_validator,
     field_validator)
+from pydantic.fields import FieldInfo
 from pydantic.json_schema import SkipJsonSchema
 from pydantic_settings import CliSuppress
-from . import logger
-from .utils import promptuser
-
-
-class NoDefault:
-    r"""Dummy class for defaults."""
-    pass
+from . import logger, utils
+from .utils import (
+    cfg, promptuser, promptuser_boolean, NoDefault,
+    readonly_cached_property, CachedPropertyMixin
+)
+from .data import BaseFile
 
 
 class RecoverableError(RuntimeError):
@@ -50,52 +53,137 @@ class InvalidActionError(RecoverableError):
     pass
 
 
-def readonly_cached_property(method: Callable) -> Callable:
-    r"""Decorator for a read-only cached property.
+class SimulatorNotInstalled(RuntimeError):
+    r"""Error when the simulator is not installed."""
+    pass
+
+
+class SimulatorFieldInfo(FieldInfo):
+    r"""FieldInfo subclass for storing simulator metadata on a field"""
+
+    __slots__ = (
+        "simulator_metadata",
+    )
+
+    def __init__(self, simulator_metadata: Any = NoDefault,
+                 hidden_for_server: Optional[bool] = NoDefault,
+                 server_default: Optional[Any] = NoDefault,
+                 zero_indicates_null: Optional[bool] = NoDefault,
+                 **kwargs: Any) -> None:
+        r"""Initialize a SimulatorFieldInfo instance."""
+        if simulator_metadata is NoDefault:
+            simulator_metadata = {}
+
+        def _add_field(k, v, dst=None, in_schema=False):
+            r"""Add field."""
+            if v is NoDefault:
+                return False
+            if dst is None:
+                dst = simulator_metadata
+            if k in dst:
+                assert dst[k] == v
+            dst[k] = v
+            if in_schema:
+                # These are variables that will need to be accessed
+                # from the schema generated for a model where the
+                # FieldInfo instance is not available
+                kwargs.setdefault("json_schema_extra", {})
+                _add_field(k, v, dst=kwargs["json_schema_extra"])
+            return True
+
+        _add_field("server_default", server_default)
+        _add_field("hidden_for_server", hidden_for_server, in_schema=True)
+        _add_field("zero_indicates_null", zero_indicates_null)
+        self.simulator_metadata = simulator_metadata
+        super().__init__(**kwargs)
+
+    def asdict(self, make_copy: Optional[bool] = False) -> dict:
+        r"""Get a dictionary representation of the field.
+
+        Args:
+            make_copy: If True, ensure that the returned dictionary
+                is a copy that can be modified without modifying the
+                field.
+
+        Returns:
+            dict: Dictionary field representation.
+
+        """
+        out = super().asdict()
+        out["simulator_metadata"] = self.simulator_metadata
+        if make_copy:
+            for k in ["metadata", "simulator_metadata"]:
+                out[k] = copy.deepcopy(out[k])
+        return out
+
+    @classmethod
+    def fromdict(cls, src: dict):
+        r"""Create a SimulatorFieldInfo instance from a dictionary
+        representation (e.g. as produced by SimulatorFieldInfo.asdict.
+
+        Args:
+            src: Dictionary field representation.
+
+        Returns:
+            SimulatorFieldInfo: New field instance.
+
+        """
+        kws = src["attributes"].copy()
+        for k, v in src.items():
+            if k == "attributes":
+                pass
+            if k in ["metadata", "simulator_metadata"]:
+                kws[k] = copy.deepcopy(v)
+            else:
+                kws[k] = v
+        return cls(**kws)
+
+
+def SimulatorField(simulator_metadata: Any = NoDefault,
+                   **kwargs: Any) -> SimulatorFieldInfo:
+    r"""Construct a simulator field.
 
     Args:
-        method: Method to wrap.
+        simulator_metadata: Metadata associated with the field that
+            can be used by the simulator.
+
+    Returns:
+        SimulatorFieldInfo: New field instance.
 
     """
-
-    name = method.__qualname__.rsplit('.', 1)[-1]
-
-    @property
-    def _readonly_cached_property(self) -> Any:
-        r"""Get the cached property value, computing it if needed."""
-        if name not in self._cached_properties:
-            self._cached_properties[name] = method(self)
-        return self._cached_properties[name]
-
-    return _readonly_cached_property
+    # Create a discarded field first to check other parameters
+    field_info = SimulatorFieldInfo(
+        simulator_metadata=simulator_metadata,
+        **kwargs
+    )
+    return field_info
 
 
-class CachedPropertyMixin:
-    r"""Mixin class for enabling read-only cached properties."""
+def InheritSimulatorField(src: FieldInfo,
+                          **kwargs: Any) -> SimulatorFieldInfo:
+    r"""Construct a simulator field by inheriting and modifying an
+    existing field.
 
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        r"""Initialize the cached property mixin.
+    Args:
+        src: Existing field.
+        \*\*kwargs: Additional keyword arguments are used to update the
+            field.
 
-        Args:
-            *args: Positional arguments passed to the parent class.
-            **kwargs: Keyword arguments passed to the parent class.
+    Returns:
+        SimulatorFieldInfo: New field instance.
 
-        """
-        self._cached_properties = {}
-        super().__init__(*args, **kwargs)
-
-    def _clear_cached_property(self, name: str) -> None:
-        r"""Remove a cached property value.
-
-        Args:
-            name: Name of the property to clear.
-
-        """
-        self._cached_properties.pop(name, None)
-
-    def _clear_cached_properties(self) -> None:
-        r"""Clear all cached property values."""
-        self._cached_properties.clear()
+    """
+    base = src.asdict()
+    for k, v in kwargs.items():
+        if k in base:
+            assert k != "attributes"
+            if k == "simulator_metadata":
+                base[k].update(v)
+            else:
+                base[k] = v
+        else:
+            base["attributes"][k] = v
+    return SimulatorFieldInfo.fromdict(base)
 
 
 class ModelAction(CachedPropertyMixin):
@@ -965,6 +1053,8 @@ class ModelActionSet(CachedPropertyMixin):
             param: Action parameters to use keyed to action names.
 
         """
+        if not action_map:
+            allow_donothing = False
         self.actions = {}
         self.num_levels = num_levels
         self.allow_donothing = allow_donothing
@@ -1231,7 +1321,7 @@ class ModelActionSet(CachedPropertyMixin):
             return out
         parts = (
             [description] if self.exclusive
-            else [x + '.' for x in description.split('.')]
+            else [x + '.' for x in description.split('. ')]
         )
         matches = [{} for _ in parts]
         for i, description in enumerate(parts):
@@ -1440,195 +1530,10 @@ class ModelActionSet(CachedPropertyMixin):
         return lines if return_lines else "\n".join(lines)
 
 
-class _ModelFileMeta(type(ABC)):
-    r"""Metaclass that registers file subclasses."""
+class BaseModelFile(BaseFile):
+    r"""Base class for managing model input files."""
 
-    _registry: Dict[str, Dict[str, type]] = {}
-
-    def __new__(mcs, name: str, bases: Tuple[type, ...],
-                namespace: Dict[str, Any], **kwargs: Any):
-        cls = super().__new__(mcs, name, bases, namespace, **kwargs)
-        category = namespace.get('CATEGORY', None)
-        name = namespace.get('NAME', None)
-        if name is not None and category is None and bases:
-            category = getattr(bases[0], "CATEGORY", None)
-        if category is not None and name is not None:
-            mcs._registry.setdefault(category, {})
-            mcs._registry[category][name] = cls
-        return cls
-
-    @classmethod
-    def get_filetype_registry(mcs, category: str) -> dict:
-        r"""Get the file class registery for a file category.
-
-        Args:
-            category: Name of the file category.
-
-        Returns:
-            dict: File class registery for the category.
-
-        """
-        try:
-            return mcs._registry[category]
-        except KeyError:
-            raise ValueError(f"Unsupported file category \"{category}\"") \
-                from None
-
-    @classmethod
-    def get_filetype(mcs, category: str, name: str) -> type:
-        r"""Get the file class registered for a file category & name.
-
-        Args:
-            category: Name of the file category.
-            name: Name of the file type.
-
-        Returns:
-            type: File class registered for the category/name.
-
-        """
-        try:
-            return mcs._registry[category][name]
-        except KeyError:
-            raise ValueError(f"Unsupported {category} file \"{name}\"") \
-                from None
-
-
-class BaseModelFile(CachedPropertyMixin, metaclass=_ModelFileMeta):
-    r"""Base class for managing model input files.
-
-    Args:
-        fname: Path to a model file.
-        generated: If True, this file was generated.
-        contents: Contents to initialize the file with.
-        fname_orig: Original model file that this one was generated from.
-
-    """
-
-    CATEGORY = "input"
-    NAME = None
-    CACHED = False
-    EXAMPLE = None
-    _default_ext = ".json"
-
-    def __init__(self, fname: str, generated: Optional[bool] = False,
-                 contents: Optional[dict] = None,
-                 fname_orig: Optional[str] = None) -> None:
-        r"""Initialize a model file wrapper.
-
-        Args:
-            fname: Path to a model file.
-            generated: If True, this file was generated.
-            contents: Contents to initialize the file with.
-            fname_orig: Original model file that this one was generated
-                from.
-
-        """
-        self.fname = fname
-        self.fname_orig = fname_orig or fname
-        self.generated = generated
-        if contents:
-            self.contents = contents
-        super().__init__()
-
-    def __del__(self) -> None:
-        r"""Cleanup any generated file."""
-        self.cleanup()
-
-    def cleanup(self) -> None:
-        r"""Cleanup any generated file."""
-        if self.generated and self.exists and not self.CACHED:
-            os.remove(self.fname)
-            self.generated = False
-            self._clear_cached_properties()
-
-    @classmethod
-    def _read(cls, fname: str):
-        r"""Read a model input file.
-
-        Args:
-            fname: Path to file to read.
-
-        Returns:
-            object: File contents.
-
-        """
-        if cls._default_ext.endswith(".json"):
-            with open(fname, "r") as fd:
-                return json.load(fd)
-        raise NotImplementedError  # pragma: no cover
-
-    @classmethod
-    def _write(cls, fname: str, contents: Any):
-        r"""Read a model input file.
-
-        Args:
-            fname: Path to file to read.
-            contents: File contents to write.
-
-        """
-        if cls._default_ext.endswith(".json"):
-            with open(fname, "w") as fd:
-                json.dump(contents, fd, indent=4)
-                fd.write("\n")
-            return
-        raise NotImplementedError  # pragma: no cover
-
-    def _get(self, name: str):
-        r"""Get a parameter from the model file.
-
-        Args:
-            name: Parameter name.
-
-        Returns:
-            Parameter value.
-
-        Raises:
-            KeyError: If name is not a valid parameter name.
-
-        """
-        raise KeyError(name)
-
-    def _set(self, name: str, value: Any) -> Any:
-        r"""Set a parameter in the model file.
-
-        Args:
-            name: Parameter name.
-            value: Parameter value.
-
-        Raises:
-            KeyError: If name is not a valid parameter name.
-
-        """
-        raise KeyError(name)
-
-    @staticmethod
-    def parameter_property(method: Callable) -> property:
-        r"""Decorator for a BaseModelFile method that produces the default
-        value that should be used if a KeyError is not raised by
-        BaseModelFile.get(<property name>).
-
-        Args:
-            method: BaseModelFile method being wrapped.
-
-        """
-
-        name = method.__qualname__.rsplit('.', 1)[-1]
-
-        @property
-        def _parameter_property(self):
-            r"""Get the parameter value, computing it if missing."""
-            try:
-                return self.get(name)
-            except KeyError:
-                self._cached_properties[name] = method(self)
-                return self._cached_properties[name]
-
-        return _parameter_property
-
-    @cached_property
-    def contents(self) -> Any:
-        r"""object: File contents."""
-        return self._read(self.fname)
+    CATEGORY: ClassVar[str] = "input"
 
     @readonly_cached_property
     @abstractmethod
@@ -1636,139 +1541,10 @@ class BaseModelFile(CachedPropertyMixin, metaclass=_ModelFileMeta):
         r"""bool: True if the model file is interactive."""
         raise NotImplementedError  # pragma: no cover
 
-    @contextlib.contextmanager
-    def prevent_overwrite(self, suffix: Optional[str] = "-Modified"
-                          ) -> Iterator[None]:
-        r"""Context to ensure that a duplicate is made if the context
-        exits successfully during modification of the file contents.
-
-        Args:
-            suffix: File suffix to add if a new file name is generated.
-
-        """
-        assert self.contents  # Ensure contents loaded
-        yield
-        if self.exists:
-            self.move(suffix=suffix)
-        self.generated = False
-        self._clear_cached_properties()
-
-    @parameter_property
+    @BaseFile.parameter_property
     def output_vars(self) -> list:
         r"""list: Output variables."""
         return []
-
-    @property
-    def exists(self) -> bool:
-        r"""bool: True if the file exists."""
-        return os.path.isfile(self.fname)
-
-    def get(self, name: str, default: Any = NoDefault) -> Any:
-        r"""Get a parameter from the model file.
-
-        Args:
-            name: Parameter name.
-            default: Value to return if the parameter can't be found.
-
-        Returns:
-            Parameter value.
-
-        """
-        if name in self._cached_properties:
-            return self._cached_properties[name]
-        try:
-            out = self._get(name)
-            self._cached_properties[name] = out
-            return out
-        except KeyError:
-            if default is not NoDefault:
-                return default
-            raise
-
-    def set(self, name: str, value: Any) -> None:
-        r"""Set a parameter in the model file.
-
-        Args:
-            name: Parameter name.
-            value: Parameter value.
-
-        Raises:
-            KeyError: If name is not a valid parameter name.
-
-        """
-        with self.prevent_overwrite():
-            self._set(name, value)
-
-    def write(self, new_contents: Optional[dict] = None,
-              overwrite: Optional[bool] = False) -> None:
-        r"""Write a new set of contents to the file.
-
-        Args:
-            new_contents: New contents to write.
-            overwrite: If True, overwrite the existing file.
-
-        """
-        if (not overwrite) and os.path.isfile(self.fname):
-            raise RuntimeError(f"Model file already exists: "
-                               f"\"{self.fname}\"")
-        if new_contents is not None:
-            self.contents = new_contents
-            self._clear_cached_properties()
-        self._write(self.fname, self.contents)
-        self.generated = True
-
-    def move(self, dst: Optional[str] = None,
-             suffix: Optional[str] = None,
-             directory: Optional[str] = None) -> str:
-        r"""Change the path to the file the contents will be written to
-        when write is called.
-
-        Args:
-            dst: Path to the new location where the model should be
-                saved when write is called.
-            suffix: Suffix to add to the current filename if dst is
-                not provided.
-            directory: Path to the directory that the model should be
-                written to when write is called.
-
-        Returns:
-            str: The new model file path.
-
-        """
-        assert self.contents
-        if dst is None:
-            if suffix:
-                dst = suffix.join(os.path.splitext(self.fname))
-            else:
-                dst = self.fname
-        if directory is not None:
-            dst = os.path.join(directory, os.path.basename(dst))
-        while os.path.isfile(dst):
-            dst = str(uuid.uuid4()).join(os.path.splitext(dst))
-        if dst != self.fname:
-            self.generated = False
-        self.fname = dst
-        if self.exists:
-            raise ValueError(f"Cannot move to a file that already exists: "
-                             f"\"{self.fname}\"")
-        return self.fname
-
-    def copy(self, **kwargs: Any) -> "BaseModelFile":
-        r"""Create a copy of this .apsimx model.
-
-        Args:
-            **kwargs: Addiitonal keyword arguments are passed to move.
-
-        Returns:
-            ApsimXFile: Copied .apsimx model.
-
-        """
-        out = type(self)(self.fname, generated=self.generated,
-                         fname_orig=self.fname_orig)
-        out.contents = copy.deepcopy(self.contents)
-        if kwargs:
-            out.move(**kwargs)
-        return out
 
     def make_interactive(self, actions: list) -> None:
         r"""Modify this file to make it interactive.
@@ -1796,8 +1572,453 @@ class BaseModelFile(CachedPropertyMixin, metaclass=_ModelFileMeta):
         """
         raise NotImplementedError  # pragma: no cover
 
+    @classmethod
+    @abstractmethod
+    def create_from_parameters(cls, dst: Optional[str | None] = None,
+                               directory: Optional[str | None] = None,
+                               interactive: Optional[bool] = False,
+                               actions: Optional[List[str] | None] = None,
+                               **kwargs: Any) -> "BaseModelFile":
+        r"""Create an input model file for a given set of parameters.
 
-class BaseModelEngine(BaseModel, ABC):
+        Args:
+            dst: Path to the location where the generated file should
+                be saved.
+            directory: Directory where the generated file should be
+                saved (only used if dst is not provided).
+            interactive: If True, make the file interactive.
+            actions: Interactive actions that should be added.
+            \*\*kwargs: Additional keyword arguments are treated as
+                parameter key/value pairs.
+
+        Returns:
+            BaseModelFile: Constructed model input file.
+
+        """
+        raise NotImplementedError  # pragma: no cover
+
+
+class _SimulatorEngineMeta(type(BaseModel)):
+    r"""Metaclass to add simulator field annotations."""
+
+    def __new__(mcs, name: str, bases: Tuple[type, ...],
+                namespace: Dict[str, Any], **kwargs: Any):
+        r"""Create and return a new instance."""
+        cls = super().__new__(mcs, name, bases, namespace, **kwargs)
+        if namespace.get("_SIMULATOR_FIELD_ANNOTATIONS", None):
+            for k, v in namespace["_SIMULATOR_FIELD_ANNOTATIONS"].items():
+                cls.model_fields[k] = InheritSimulatorField(
+                    cls.model_fields[k],
+                    simulator_metadata=v)
+        if hasattr(cls, "EXPLICIT_PARAM"):
+            cls.EXPLICIT_PARAM += [k for k in cls.parameter_fields()
+                                   if k not in cls.EXPLICIT_PARAM]
+        return cls
+
+
+class BaseSchedule(BaseModel, MutableMapping):
+    r"""Class for storing a mapping between times/dates and one or more
+    records associated with each time/date.
+
+    Records can be read from/written to JSON files and individual
+    records can be added, retrieved, and iterated over in chronological
+    order.
+
+    """
+
+    records: Optional[MutableMapping[datetime.datetime, List[Any]]] = Field(
+        default_factory=lambda: defaultdict(lambda: []),
+        description=(
+            "Mapping between time/date and descriptions of one or more "
+            "records for that time/date"
+        ),
+    )
+
+    @field_validator('records', mode='before')
+    @classmethod
+    def transform_records(cls, v: Any) -> Any:
+        r"""Validate/normalize records input.
+
+        If a mapping, the keys are validated/normalized as times and
+        the values are validated/normalized as lists of records.
+
+        Args:
+            v: Records input to validate.
+
+        Returns:
+            Normalized mapping between times and lists of records.
+
+        """
+        if isinstance(v, Mapping):
+            out = defaultdict(lambda: [])
+            for k, records in v.items():
+                k = cls.validate_time(k)
+                for x in records:
+                    out[k].append(cls.validate_record(x))
+            return out
+        return v
+
+    @classmethod
+    def validate_time(cls, time: str | datetime.datetime) -> datetime.datetime:
+        r"""Validate/normalize a time.
+
+        Args:
+            time: Time to validate.
+
+        Returns:
+            Validated time.
+
+        """
+        if isinstance(time, str):
+            return datetime.datetime.fromisoformat(time)
+        assert isinstance(time, datetime.datetime)
+        return time
+
+    @classmethod
+    def validate_record(cls, record: Any) -> Any:
+        r"""Validate/normalize a record.
+
+        Args:
+            record: Record to validate.
+
+        Returns:
+            Validated record.
+
+        """
+        return record
+
+    @classmethod
+    def from_file(cls, fname: str):
+        r"""Create a schedule from a JSON file.
+
+        Args:
+            fname: Path to the JSON file containing the records.
+
+        Returns:
+            New schedule instance containing the records from the file.
+
+        """
+        with open(fname, "r") as fd:
+            records = json.load(fd)
+        return cls(records=records)
+
+    def json(self):
+        r"""Get a JSON-serializable representation of the records.
+
+        Returns:
+            Mapping between times and lists of records.
+
+        """
+        return self.records
+
+    def write_to_file(self, fname: str,
+                      overwrite: Optional[bool] = False) -> None:
+        r"""Write the records to a JSON file.
+
+        Args:
+            fname: Path to the file that the records should be written
+                to.
+            overwrite: If True, overwrite the file if it already
+                exists.
+
+        Raises:
+            ValueError: If the file already exists and overwrite is not
+                set.
+
+        """
+        if (not overwrite) and os.path.isfile(fname):
+            raise ValueError(f"File already exists and overwrite not "
+                             f"set: {fname}")
+        with open(fname, "w") as fd:
+            json.dump(self.json(), fd, indent=4)
+            fd.write("\n")
+
+    def append_from_file(self, fname: str):
+        r"""Append records from a JSON file to this schedule.
+
+        Args:
+            fname: Path to the JSON file containing the records.
+
+        """
+        with open(fname, "r") as fd:
+            records = json.load(fd)
+        for k, v in records.items():
+            for x in v:
+                self.record(k, x)
+
+    def clear(self) -> None:
+        r"""Clear the records."""
+        self.records.clear()
+
+    def copy(self) -> "BaseSchedule":
+        r"""Create a deep copy of this schedule.
+
+        Returns:
+            New schedule instance with copied records.
+
+        """
+        out = type(self)()
+        out.records = copy.deepcopy(self.records)
+        return out
+
+    def record(self, time: str | datetime.datetime, record: Any) -> None:
+        r"""Add a record.
+
+        Args:
+            time: Time record.
+            record: Record to add.
+
+        """
+        time = self.validate_time(time)
+        record = self.validate_record(record)
+        self.records[time].append(record)
+
+    def __getitem__(self, time: str | datetime.datetime) -> Any:
+        r"""Get the records at a given time.
+
+        Args:
+            time: Time to get records for.
+
+        Returns:
+            List of records at the provided time.
+
+        """
+        time = self.validate_time(time)
+        return self.records[time]
+
+    def __setitem__(self, time: str | datetime.datetime,
+                    records: List[Any]) -> None:
+        r"""Set the records at a given time.
+
+        Args:
+            time: Time to set records for.
+            records: List of records to set.
+
+        """
+        time = self.validate_time(time)
+        assert isinstance(records, list)
+        records = [
+            self.validate_record(x) for x in records
+        ]
+        self.records[time] = records
+
+    def __delitem__(self, time: str | datetime.datetime) -> None:
+        r"""Delete the records at a given time.
+
+        Args:
+            time: Time to delete records for.
+
+        """
+        time = self.validate_time(time)
+        del self.record[time]
+
+    def __iter__(self) -> Iterator[Tuple[datetime.datetime, List[Any]]]:
+        r"""Iterate over the times in chronological order.
+
+        Yields:
+            Times with associated records.
+
+        """
+        for k in sorted(self.records.keys()):
+            yield k
+            # yield (k, v)
+
+    def __len__(self) -> int:
+        r"""Get the number of times in the schedule.
+
+        Returns:
+            int: Number of times in the schedule.
+
+        """
+        return len(self.records)
+
+    def items_records(
+            self, maxtime: Optional[datetime.datetime] = None,
+    ) -> Iterator[Tuple[datetime.datetime, Any]]:
+        r"""Iterate over individual records.
+
+        Args:
+            maxtime: Maximum (inclusive) time to iterate over.
+
+        Yields:
+            Tuples of (time, record) pairs.
+
+        """
+        for t, records in self.items():
+            if maxtime is not None and t > maxtime:
+                break
+            for record in records:
+                yield (t, record)
+
+
+class ModelOperation(BaseModel):
+    r"""Class for storing a single operation to be performed on a model.
+
+    An operation records the method to call (e.g. ``set``, ``act``,
+    ``setvars``, ``actvars``), the arguments to pass to that method, and
+    whether or not the operation has already been performed.
+
+    """
+
+    method: Literal["set", "act", "setvars", "actvars"] = Field(
+        description="Operation method name",
+    )
+    args: Optional[tuple] = Field(
+        default_factory=lambda: tuple(),
+        description="Operation arguments",
+    )
+    kwargs: Optional[dict] = Field(
+        default_factory=lambda: {},
+        description="Operation keyword arguments",
+    )
+    complete: Optional[bool] = Field(
+        default=False,
+        description="True if the operation has been performed",
+    )
+
+    @classmethod
+    def from_json(cls, data: dict):
+        r"""Create a model operation from a JSON-serializable mapping.
+
+        The mapping may either contain an ``action`` key (shorthand for
+        constructing an ``act`` operation with the remaining items as
+        keyword arguments) or the explicit ``method``, ``args``, and
+        ``kwargs`` keys.
+
+        Args:
+            data: Mapping describing the operation.
+
+        Returns:
+            New model operation instance.
+
+        Raises:
+            AssertionError: If the mapping specifies ``method`` but
+                also contains unrecognized keys.
+
+        """
+        if "action" in data:
+            method = "act"
+            args = (data.pop("action"), )
+            kwargs = data
+        else:
+            assert "method" in data
+            method = data.pop("method")
+            args = data.pop("args", tuple())
+            kwargs = data.pop("kwargs", {})
+            assert not data
+        return cls(method=method, args=args, kwargs=kwargs)
+
+    def __str__(self) -> str:
+        r"""Get a string representation of the operation.
+
+        Returns:
+            String representation.
+
+        """
+        return f"ModelOperation({self.method}, {self.args}, {self.kwargs})"
+
+    def json(self) -> dict:
+        r"""Get a JSON-serializable representation of the operation.
+
+        Returns:
+            Mapping describing the operation.
+
+        """
+        return {"method": self.method,
+                "args": self.args,
+                "kwargs": self.kwargs}
+
+
+class ModelSchedule(BaseSchedule):
+    r"""Class for storing a schedule of model operations.
+
+    Records are :class:`ModelOperation` instances, optionally grouped by
+    the time/date at which they should be performed.
+
+    """
+
+    @classmethod
+    def validate_record(cls, record: Any) -> Any:
+        r"""Validate/normalize a record.
+
+        Records can be provided as an existing
+        :class:`ModelOperation` instance, a mapping, or a
+        ``(method, args, kwargs)`` tuple.
+
+        Args:
+            record: Record to validate.
+
+        Returns:
+            Validated record.
+
+        """
+        if isinstance(record, ModelOperation):
+            return record
+        if isinstance(record, Mapping):
+            return ModelOperation.from_json(record)
+        assert isinstance(record, tuple)
+        assert len(record) == 3
+        record = {
+            k: v for k, v in zip(["method", "args", "kwargs"], record)
+        }
+        return ModelOperation(**record)
+
+    @property
+    def json(self) -> dict:
+        r"""dict: JSON-serializable representation of the schedule.
+
+        Maps times to lists of JSON-serializable operations.
+        """
+        return {
+            t: [x.json() for x in records]
+            for t, records in self.records.items()
+        }
+
+    @property
+    def actions(self) -> List[str]:
+        r"""list: Sorted list of action names referenced by the
+        scheduled operations."""
+        out = set()
+        for v in itertools.chain(self.cached.values(),
+                                 self.records.values()):
+            for x in v:
+                if v.method == "act":
+                    out.add(v.args[0])
+                elif v.method == "actvars":
+                    out |= set(v.args[0].keys())
+        return sorted(list(out))
+
+    def restore_completed(self) -> None:
+        r"""Restored the cached records."""
+        for k, v in self.records.items():
+            for x in v:
+                x.complete = False
+
+    def items_records(
+            self, maxtime: Optional[datetime.datetime] = None,
+            mark_completed: Optional[bool] = False,
+    ) -> Iterator[Tuple[datetime.datetime, Any]]:
+        r"""Iterate over individual records that are not marked as
+        completed.
+
+        Args:
+            maxtime: Maximum (inclusive) time to iterate over.
+            mark_completed: If true, the yielded records will be marked
+                as completed.
+
+        Yields:
+            Tuples of (time, record) pairs.
+
+        """
+        for t, x in super().items_records(maxtime=maxtime):
+            if x.complete:
+                continue
+            yield t, x
+            if mark_completed:
+                x.complete = True
+
+
+class BaseModelEngine(BaseModel, ABC, metaclass=_SimulatorEngineMeta):
     r"""Base class for exposing a model as an environment engine."""
 
     model_config = ConfigDict(extra="allow", arbitrary_types_allowed=True)
@@ -1806,6 +2027,7 @@ class BaseModelEngine(BaseModel, ABC):
     _allow_bulk_set: ClassVar[bool] = False
     _allow_bulk_get: ClassVar[bool] = False
     _allow_bulk_act: ClassVar[bool] = False
+    _SIMULATOR_FIELD_ANNOTATIONS: ClassVar[dict] = {}
     INPUT_FILE_TYPE: ClassVar[Any] = None
     AVAILABLE_ACTION_MAP: ClassVar[dict] = {}
     CONTROL_ACTION_MAP: ClassVar[dict] = {
@@ -1877,9 +2099,7 @@ class BaseModelEngine(BaseModel, ABC):
             },
         },
     }
-    EXPLICIT_PARAM: ClassVar[list] = [
-        "start_time", "end_time", "duration", "output_vars",
-    ]
+    EXPLICIT_PARAM: ClassVar[List[str]] = []
     DATE_PARAM: ClassVar[list] = [("start_time", "end_time", "duration")]
     DEFAULT_PARAM: ClassVar[dict] = {}
     MINIMUM_TIMESTEP: ClassVar[datetime.timedelta] = datetime.timedelta(
@@ -1904,20 +2124,24 @@ class BaseModelEngine(BaseModel, ABC):
         description="Path to the directory where output should be saved.",
         json_schema_extra={"hidden_for_server": True},
     )
-    start_time: Optional[datetime.datetime | SkipJsonSchema[None]] = Field(
-        default=None,
-        examples=[datetime.datetime.fromisoformat("1991-01-01")],
-        description="Start time of the simulation (ISO 8601 format)")
-    end_time: Optional[datetime.datetime | SkipJsonSchema[None]] = Field(
-        default=None,
-        examples=[datetime.datetime.fromisoformat("1991-11-05")],
-        description="End time of the simulation (ISO 8601 format)")
-    duration: Optional[datetime.timedelta | SkipJsonSchema[None]] = Field(
-        default=None,
-        description="Duration of the simulation. Only used if either "
-                    "start_time or end_time is not provided.",
-        json_schema_extra={"hidden_for_server": True},
-    )
+    start_time: Optional[
+        datetime.datetime | SkipJsonSchema[None]] = SimulatorField(
+            default=None,
+            examples=[datetime.datetime.fromisoformat("1991-01-01")],
+            description="Start time of the simulation (ISO 8601 format)")
+    end_time: Optional[
+        datetime.datetime | SkipJsonSchema[None]] = SimulatorField(
+            default=None,
+            examples=[datetime.datetime.fromisoformat("1991-11-05")],
+            description="End time of the simulation (ISO 8601 format)")
+    duration: Optional[
+        datetime.timedelta | SkipJsonSchema[None]] = SimulatorField(
+            default=None,
+            description="Duration of the simulation. Only used if "
+                        "either start_time or end_time is not provided.",
+            zero_indicates_null=True,
+            hidden_for_server=True,
+        )
     timestep: Optional[datetime.timedelta | SkipJsonSchema[None]] = Field(
         default=None,
         examples=[datetime.timedelta(1)],
@@ -1925,12 +2149,15 @@ class BaseModelEngine(BaseModel, ABC):
                     "simulation resumes between pauses for user "
                     "interaction and/or logging output variables "
                     "in the trace",
+        json_schema_extra={"zero_indicates_null": True},
     )
-    output_vars: Optional[List[str] | SkipJsonSchema[None]] = Field(
-        default=None,
-        description="List of state variable names to record in the "
-                    "trace at each time step.",
-    )
+    output_vars: Optional[
+        List[str] | SkipJsonSchema[None]] = SimulatorField(
+            default=None,
+            description="List of state variable names to record in the "
+                        "trace at each time step.",
+            server_default=None,
+        )
     param: CliSuppress[Optional[dict | SkipJsonSchema[None]]] = Field(
         default=None,
         description="Model parameters to update at the beginning of the "
@@ -1944,6 +2171,14 @@ class BaseModelEngine(BaseModel, ABC):
     action_param: CliSuppress[Optional[dict | SkipJsonSchema[None]]] = Field(
         default=None,
         description="Action parameters to use keyed to action names.")
+    operation_schedule_file: Optional[str | SkipJsonSchema[None]] = Field(
+        default=None,
+        description="Path to file containing a set of actions to perform")
+    operation_schedule: CliSuppress[
+        Optional[MutableMapping[datetime.datetime, tuple]]] = Field(
+            default_factory=ModelSchedule,
+            description="Schedule of actions to perform.",
+        )
     model_log_level: CliSuppress[
         Optional[str | int | SkipJsonSchema[None]]] = Field(
             default=logging.INFO,
@@ -1951,6 +2186,17 @@ class BaseModelEngine(BaseModel, ABC):
                         "be logged",
             json_schema_extra={"hidden_for_server": True},
         )
+    non_interactive: CliSuppress[
+        Optional[bool | SkipJsonSchema[None]]] = Field(
+            default=False,
+            description="If true, don't run the model interactively",
+            json_schema_extra={"hidden_for_server": True},
+        )
+    overwrite: Optional[bool | SkipJsonSchema[None]] = Field(
+        default=False,
+        description="Overwrite existing model output if it already exists",
+        json_schema_extra={"hidden_for_server": True},
+    )
 
     def model_post_init(self, __context: Any) -> None:
         r"""Initialize the model engine."""
@@ -1960,7 +2206,7 @@ class BaseModelEngine(BaseModel, ABC):
         self.initial_param_static = {}
         self.initial_param_dynamic = {}
         self.initial_param_src = {}
-        self.history = defaultdict(lambda: [])
+        self.history = ModelSchedule()
         self.trace = defaultdict(lambda: [])
         self.model = None
         if isinstance(self.model_file, BaseModelFile):
@@ -1976,6 +2222,26 @@ class BaseModelEngine(BaseModel, ABC):
                     self.model_dir(), self.model_file)
             if os.path.isfile(self.model_file):
                 self.model = self.INPUT_FILE_TYPE(self.model_file)
+        if not isinstance(self.operation_schedule, ModelSchedule):
+            self.operation_schedule = ModelSchedule(
+                records=self.operation_schedule)
+        if self.non_interactive:
+            self.actions = []
+            self.action_param = {}
+            if self.operation_schedule_file or self.operation_schedule:
+                logger.warning(
+                    "Predefined action schedule not supported for "
+                    "non-interactive models"
+                )
+                self.operation_schedule_file = None
+                self.operation_schedule.clear()
+        if self.operation_schedule_file:
+            self.operation_schedule.append_from_file(
+                self.operation_schedule_file)
+        # TODO: Update default actions based on those in the
+        #   operation_schedule
+        # if self.operation_schedule:
+        #     self.operation_schedule.actions
         self.actions = self._check_actions(self.actions)
         if self.action_param:
             for k, v in self.action_param.items():
@@ -2002,8 +2268,17 @@ class BaseModelEngine(BaseModel, ABC):
         r"""Parse actions input."""
         return cls._check_actions(v)
 
+    @field_validator('operation_schedule', mode="before")
+    @classmethod
+    def check_operation_schedule(cls, v):
+        r"""Parse action schedule."""
+        if isinstance(v, ModelSchedule):
+            return v
+        return ModelSchedule(records=v)
+
     @classmethod
     def _check_actions(cls, v, **kwargs):
+        r"""Check actions."""
         if isinstance(v, ModelActionSet):
             if not kwargs:
                 return v
@@ -2044,6 +2319,37 @@ class BaseModelEngine(BaseModel, ABC):
         if isinstance(v, str):
             return [vv.strip() for vv in v.split(",")]
         return v
+
+    @classmethod
+    def parameter_fields(cls) -> list:
+        r"""Get the model fields that are also simulator parameters."""
+        return [k for k in cls.model_fields.keys()
+                if cls.get_field_metadata(k, None) is not None]
+
+    @classmethod
+    def get_field_metadata(cls, k: str,
+                           default: Optional[Any] = NoDefault) -> dict:
+        r"""Get simulator field metadata.
+
+        Args:
+            k: Field name.
+            default: Default to return if the field does not exist or
+                does not have metadata.
+
+        Returns:
+            dict: Metadata.
+
+        Raises:
+            KeyError: If the field does not exist or does not have
+                metadata and a default is not provided.
+
+        """
+        if ((k not in cls.model_fields
+             or not hasattr(cls.model_fields[k], "simulator_metadata"))):
+            if default is NoDefault:
+                raise KeyError(k)
+            return default
+        return cls.model_fields[k].simulator_metadata
 
     @classmethod
     def data_dir(cls) -> str:
@@ -2087,6 +2393,29 @@ class BaseModelEngine(BaseModel, ABC):
         return isinstance(model_dir, str) and os.path.isdir(model_dir)
 
     @classmethod
+    def download(cls, model_dir: Optional[str] = None,
+                 **kwargs: Any) -> None:
+        r"""Clone the simulator from a git repository.
+
+        Args:
+            model_dir: Path to the root directory where the model should
+                be downloaded. Defaults to the auto-detected directory.
+            \*\*kwargs: Additional keyword arguments are passed to
+                utils.partialclone for .git URLs.
+
+        """
+        url = cfg[cls._MODEL_NAME]["url"]
+        if url.endswith(".git"):
+            if model_dir is None:
+                model_dir = cls.model_dir()
+            if "commit" in cfg[cls._MODEL_NAME]:
+                kwargs.setdefault("commit", cfg[cls._MODEL_NAME]["commit"])
+            utils.partialclone(url, model_dir, **kwargs)
+            return
+        raise NotImplementedError("Only download via git clone is "
+                                  "currently supported")
+
+    @classmethod
     def install(cls, always_yes: bool = False,
                 force: bool = False) -> None:
         r"""Install the model if it is not installed.
@@ -2115,20 +2444,16 @@ class BaseModelEngine(BaseModel, ABC):
                 f"specified directory. "
             )
         if always_yes:
-            ans = "Y"
+            ans = True
         else:
-            ans = ""
-        while ans not in ["N", "Y"]:
-            ans = promptuser(
+            ans = promptuser_boolean(
                 f"{prefix}Install the {cls._MODEL_NAME} model into "
-                f"\"{model_dir}\"? [Y/n]",
-                _gha_default="Y")
-            if ans.upper() in ["N", "Y"]:
-                break
-            print(f"Invalid answer \"{ans}\". Please answer Y or N...")
-        if ans.upper() == "N":
+                f"\"{model_dir}\"?",
+                _gha_default=True)
+        if not ans:
             raise RuntimeError(
                 f"{cls._MODEL_NAME} model required to proceed")
+        cls.download(model_dir)
         cls._install(model_dir)
         cfg.set("directories", cls._MODEL_NAME, model_dir)
         if not cls.is_installed():
@@ -2321,7 +2646,7 @@ class BaseModelEngine(BaseModel, ABC):
                 skip_file = True
             if "DEFAULT" in skip_src:
                 skip_default = True
-        if self.EXPLICIT_PARAM:
+        if name in self.EXPLICIT_PARAM:
             v = getattr(self, name, None)
             if v is not None:
                 self.initial_param_src.setdefault(name, "ATTR")
@@ -2466,8 +2791,7 @@ class BaseModelEngine(BaseModel, ABC):
                 cannot be found for any of the specified names.
             dont_update: If True, don't update the model file.
             skip_file: If True, only sync parameters between initial_param
-                and attributes for EXPLICIT_PARAM, but do not inspect
-                the file.
+                and field attributes, but do not inspect the file.
             **kwargs: Additional keyword arguments are passed to
                 get_param for each name.
 
@@ -2492,20 +2816,35 @@ class BaseModelEngine(BaseModel, ABC):
         if not dont_update:
             self.update_param_in_file(names, required=required)
 
-    @abstractmethod
-    def create_model_file(self) -> BaseModelFile:
+    def create_model_file(self, **kwargs) -> BaseModelFile:
         r"""Create the model input file.
+
+        Args:
+            \*\*kwargs: Keyword arguments are passed to INPUT_FILE_TYPE
+                create_from_parameters method.
 
         Returns:
             BaseModelFile: Constructed model input file.
 
         """
-        raise NotImplementedError  # pragma: no cover
+        kwargs.setdefault('dst', self.model_file)
+        kwargs.setdefault('directory', self.output_dir)
+        kwargs.setdefault('interactive', (not self.non_interactive))
+        kwargs.setdefault('actions', list(self.actions.keys()))
+        for k in self.parameter_fields():
+            if k in kwargs:
+                continue
+            v = getattr(self, k, None)
+            if v is not None:
+                kwargs[k] = v
+        return self.INPUT_FILE_TYPE.create_from_parameters(**kwargs)
 
     def update_model_file(self) -> None:
         r"""Update the model file to make it interactive and set the
         start/end times."""
-        if not self.model.is_interactive:
+        if self.non_interactive:
+            assert not self.model.is_interactive
+        elif not self.model.is_interactive:
             self.model.make_interactive(list(self.actions.keys()))
         if self.output_dir or self.model_suffix:
             self.model.move(directory=self.output_dir,
@@ -2523,10 +2862,10 @@ class BaseModelEngine(BaseModel, ABC):
 
     @classmethod
     def default_server_fields(cls) -> dict:
-        r"""dict: The default fields that should be used for a server."""
+        r"""dict: The default fields that should be used for a server
+        that are not simulator fields."""
         return {
             "actions": list(cls.AVAILABLE_ACTION_MAP.keys()),
-            "output_vars": None,
             "model_file": None,
         }
 
@@ -2562,6 +2901,8 @@ class BaseModelEngine(BaseModel, ABC):
     @property
     def is_complete(self) -> bool:
         r"""bool: True if the simulation is complete."""
+        if self.current_time is None or self.end_time is None:
+            return False
         return self.current_time >= self.end_time
 
     def __del__(self) -> None:
@@ -2585,6 +2926,110 @@ class BaseModelEngine(BaseModel, ABC):
         r"""datetime.datetime: Current simulation time."""
         raise NotImplementedError  # pragma: no cover
 
+    @classmethod
+    def create_and_run(cls, timestep: Optional[int] = 0,
+                       plot: Optional[Any] = False,
+                       **kwargs: Any) -> str:
+        r"""Create and run a simulation using this simulator.
+
+        Args:
+            timestep: Time between interactive actions (in days).
+                0 for a non-interactive continuous simulation.
+            plot: If True or string, the simulation results will be
+                plot. If a string is provided, the plot will be saved
+                to the specified path. If a matplotlib axes object is
+                provided, the simulation results will be added to the
+                axes.
+            **kwargs: Additional keyword arguments are passed to the
+                class constructor.
+
+        Returns:
+            str: The path to the simulator output.
+
+        """
+        existing = False
+        if timestep == 0:
+            kwargs.setdefault("non_interactive", True)
+            engine = cls(**kwargs)
+            if ((engine.output_file
+                 and os.path.isfile(engine.output_file)
+                 and not engine.overwrite)):
+                logger.info(f"Output already exists: {engine.output_file}")
+                existing = True
+            else:
+                engine.run()
+            out = engine.output_file
+        else:
+            from . import get_simulator_class
+            kwargs["intervention_interval"] = timestep
+            env_cls = get_simulator_class(cls._MODEL_NAME, "env")
+            env = env_cls.create_interactive_for_human(**kwargs)
+            if env.model.output_file and os.path.isfile(env.model.output_file):
+                logger.info(f"Output already exists: {env.model.output_file}")
+                existing = True
+            else:
+                try:
+                    # Stop at each timestep to ask the user what action
+                    # to take using a prompt generated from the current
+                    # observation
+                    logger.info(
+                        "Simulation will pause at each timestep to ask "
+                        "the user for an action")
+                    env.run_interactive_for_human()
+                finally:
+                    env.close()
+            engine = env.model
+            out = env.model.output_file
+        if not existing:
+            logger.info(f"Output written to {out}")
+        if not plot:
+            return out
+        figure, axes = cls._setup_plot(plot)
+        engine.plot_output(axes)
+        cls._finalize_plot(plot, figure, axes)
+        return out
+
+    def plot_output(self, axes):
+        r"""Plot the output from a simulation run.
+
+        Args:
+            axes: Matplotlib axes that the data should be plot on.
+
+        """
+        raise NotImplementedError  # pragma: no cover
+
+    @classmethod
+    def _setup_plot(cls, plot: Any):
+        r"""Set up plot."""
+        figure = None
+        axes = False
+        if not plot:
+            return figure, axes
+        import matplotlib.pyplot as plt
+        from matplotlib.axes import Axes
+        if isinstance(plot, Axes):
+            axes = plot
+        else:
+            figure, axes = plt.subplots()
+            axes.set_xlabel("Time")
+        return figure, axes
+
+    @classmethod
+    def _finalize_plot(cls, plot: Any, figure: Any, axes: Any,
+                       legend: Optional[bool] = False):
+        r"""Finalize plot."""
+        if not plot:
+            return
+        if isinstance(plot, str):
+            if legend:
+                axes.legend(loc="upper left")
+            figure.savefig(plot)
+        elif plot is True:
+            import matplotlib.pyplot as plt
+            if legend:
+                axes.legend(loc="upper left")
+            plt.show()
+
     def run(self, remove_output: bool = False) -> Any:
         r"""Run the model to completion. Recording results.
 
@@ -2598,6 +3043,16 @@ class BaseModelEngine(BaseModel, ABC):
         """
         self.start()
         out = None
+        if self.non_interactive:
+            try:
+                while self.is_running:
+                    time.sleep(0.1)
+            finally:
+                self.stop()
+                self.cleanup(remove_output=remove_output)
+            if not self.is_complete:
+                raise ModelEngineError("Model did not complete")
+            return out
         try:
             self.fast_forward()
             out = self.get_trace()
@@ -2606,13 +3061,37 @@ class BaseModelEngine(BaseModel, ABC):
             self.cleanup(remove_output=remove_output)
         return out
 
-    def start(self) -> None:
-        r"""Start the model engine."""
+    def start(self, reset: Optional[bool] = False) -> None:
+        r"""Start the model engine.
+
+        Args:
+            reset: True if start was called as part of a reset.
+
+        """
         if self.is_running:
             logger.info("Simulation already running...")
             return
+        if (((not reset) and self.output_file
+             and os.path.isfile(self.output_file))):
+            if not self.overwrite:
+                logger.warning(
+                    f"Output already exists: {self.output_file} and "
+                    f"overwrite not set")
+                return
+            for x in self.products:
+                if os.path.isfile(x):
+                    os.remove(x)
         self._start()
-        self.setvars(self.initial_param_dynamic)
+        if self.non_interactive:
+            if self.initial_param_dynamic:
+                logger.warning(
+                    f"Cannot set parameters directly for a non-interactive "
+                    f"run. The following will be discarded: "
+                    f"{self.initial_param_dynamic}"
+                )
+        else:
+            self.setvars(self.initial_param_dynamic)
+            self.perform_scheduled_operations()
         logger.info(f"Simulating from {self.start_time} to {self.end_time}")
         # added = {}
         # for k in self.EXPLICIT_PARAM:
@@ -2671,9 +3150,10 @@ class BaseModelEngine(BaseModel, ABC):
     def reset(self) -> None:
         r"""Re-start the model."""
         self.stop()
-        self.start()
-        self.history = defaultdict(lambda: [])
+        self.start(reset=True)
+        self.history = ModelSchedule()
         self.trace = defaultdict(lambda: [])
+        self.operation_schedule.restore_completed()
 
     @abstractmethod
     def _get(self, name: str | List[str]) -> Any:
@@ -2711,8 +3191,13 @@ class BaseModelEngine(BaseModel, ABC):
         """
         raise NotImplementedError  # pragma: no cover
 
+    def check_interactive(self):
+        r"""Raise a recoverable error if the model is not interactive."""
+        if self.non_interactive:
+            raise RecoverableError("Model is not interactive")
+
     @contextlib.contextmanager
-    def stop_on_error(self, record: Optional[tuple] = None,
+    def stop_on_error(self, record: Optional[ModelOperation] = None,
                       allow_error: Optional[bool] = False) -> Iterator[None]:
         r"""Context manager that stops the simulation on an error.
 
@@ -2724,8 +3209,8 @@ class BaseModelEngine(BaseModel, ABC):
         """
         try:
             yield
-            if record:
-                self.record(*record)
+            if record is not None:
+                self.history.record(self.current_time, record)
         except RecoverableError as e:
             if allow_error:
                 logger.warning(e)
@@ -2734,6 +3219,15 @@ class BaseModelEngine(BaseModel, ABC):
         except BaseException:
             self.stop()
             raise
+
+    def perform_operation(self, op: ModelOperation, **kwargs: Any) -> None:
+        r"""Perform an operation.
+
+        Args:
+            op: Operation description.
+
+        """
+        getattr(self, op.method)(*op.args, **op.kwargs, **kwargs)
 
     def get(self, name: str, allow_error: Optional[bool] = False) -> Any:
         r"""Send a request to get the current value of a simulation state
@@ -2750,12 +3244,14 @@ class BaseModelEngine(BaseModel, ABC):
         """
         out = None
         with self.stop_on_error(allow_error=allow_error):
+            self.check_interactive()
             out = self._get(name)
         logger.debug(f"get: {name} -> {out}")
         return out
 
     def set(self, name: str, value: Any,
-            allow_error: Optional[bool] = False) -> Any:
+            allow_error: Optional[bool] = False,
+            dont_record: Optional[bool] = False) -> Any:
         r"""Send a request to set a simulation state variable.
 
         Args:
@@ -2763,17 +3259,24 @@ class BaseModelEngine(BaseModel, ABC):
             value: New value for the named variable.
             allow_error: If True, a RecoverableError error will not
                 result in the simulation being stopped.
+            dont_record: If True, don't add a record of this operation
+                to the history.
 
         """
         out = None
-        with self.stop_on_error(("set", name, (value, ), {}),
-                                allow_error=allow_error):
+        record = (
+            None if dont_record
+            else ModelOperation(method="set", args=(name, value, ))
+        )
+        with self.stop_on_error(allow_error=allow_error, record=record):
+            self.check_interactive()
             out = self._set(name, value)
         logger.debug(f"set: {name} -> {value}")
         return out
 
     def act(self, action: str, *args: Any,
             allow_error: Optional[bool] = False,
+            dont_record: Optional[bool] = False,
             **kwargs: Any) -> Any:
         r"""Perform an action.
 
@@ -2784,13 +3287,20 @@ class BaseModelEngine(BaseModel, ABC):
                  actions.
             allow_error: If True, a RecoverableError error will not
                 result in the simulation being stopped.
+            dont_record: If True, don't add a record of this operation
+                to the history.
             **kwargs: Additional keyword arguments provide action
                  parameters by name.
 
         """
         out = None
-        with self.stop_on_error(("act", action, args, kwargs),
-                                allow_error=allow_error):
+        record = (
+            None if dont_record
+            else ModelOperation(method="act", args=(action, *args),
+                                kwargs=kwargs)
+        )
+        with self.stop_on_error(allow_error=allow_error, record=record):
+            self.check_interactive()
             if action not in self.actions:
                 raise InvalidActionError(
                     f"Unsupported action \"{action}\". Supported "
@@ -2847,6 +3357,7 @@ class BaseModelEngine(BaseModel, ABC):
             if not names:
                 return {}
             with self.stop_on_error(allow_error=allow_error):
+                self.check_interactive()
                 out = self._get(names)
             logger.debug(f"getvars: {names}")
             return out
@@ -2856,7 +3367,8 @@ class BaseModelEngine(BaseModel, ABC):
         return out
 
     def setvars(self, values: dict,
-                allow_error: Optional[bool] = False) -> None:
+                allow_error: Optional[bool] = False,
+                dont_record: Optional[bool] = False) -> None:
         r"""Send a request to set simulation state variables.
 
         Args:
@@ -2864,21 +3376,30 @@ class BaseModelEngine(BaseModel, ABC):
                 values they should be set to.
             allow_error: If True, a RecoverableError error will not
                 result in the simulation being stopped.
+            dont_record: If True, don't add a record of this operation
+                to the history.
 
         """
         if self._allow_bulk_set:
             if not values:
                 return
-            with self.stop_on_error(("setvars", values, tuple([]), {}),
-                                    allow_error=allow_error):
+            record = (
+                None if dont_record
+                else ModelOperation(method="setvars", args=(values, ))
+            )
+            with self.stop_on_error(allow_error=allow_error,
+                                    record=record):
+                self.check_interactive()
                 self._set(values)
             logger.debug(f"setvars: {values}")
             return
         for k, v in values.items():
-            self.set(k, v, allow_error=allow_error)
+            self.set(k, v, allow_error=allow_error,
+                     dont_record=dont_record)
 
     def actvars(self, values: dict,
-                allow_error: Optional[bool] = False) -> None:
+                allow_error: Optional[bool] = False,
+                dont_record: Optional[bool] = False) -> None:
         r"""Perform multiple actions.
 
         Args:
@@ -2886,13 +3407,20 @@ class BaseModelEngine(BaseModel, ABC):
                 action parameters.
             allow_error: If True, a RecoverableError error will not
                 result in the simulation being stopped.
+            dont_record: If True, don't add a record of this operation
+                to the history.
 
         """
         if self._allow_bulk_act:
             if not values:
                 return
-            with self.stop_on_error(("actvars", values, tuple([]), {}),
-                                    allow_error=allow_error):
+            record = (
+                None if dont_record
+                else ModelOperation(method="actvars", args=(values, ))
+            )
+            with self.stop_on_error(allow_error=allow_error,
+                                    record=record):
+                self.check_interactive()
                 missing = [action for action in values.keys()
                            if action not in self.actions]
                 if missing:
@@ -2908,16 +3436,8 @@ class BaseModelEngine(BaseModel, ABC):
             logger.debug(f"actvars: {values}")
             return
         for k, v in values.items():
-            self.act(k, *v, allow_error=allow_error)
-
-    def record(self, *args: Any) -> None:
-        r"""Record an action.
-
-        Args:
-            *args: Positional arguments are stored in the history.
-
-        """
-        self.history[self.current_time].append(args)
+            self.act(k, *v, allow_error=allow_error,
+                     dont_record=dont_record)
 
     def record_trace(self):
         r"""Record output variables for the current state."""
@@ -2942,6 +3462,7 @@ class BaseModelEngine(BaseModel, ABC):
                 assumed to be the number of days in a timedelta.
 
         """
+        self.check_interactive()
         if isinstance(time, (int, float)):
             time = datetime.timedelta(days=time)
         elif isinstance(time, str):
@@ -2972,6 +3493,7 @@ class BaseModelEngine(BaseModel, ABC):
                 continuing.
 
         """
+        self.check_interactive()
         if time is None:
             time = self.end_time
         elif isinstance(time, int):
@@ -2998,6 +3520,7 @@ class BaseModelEngine(BaseModel, ABC):
                 and not self.is_complete)):
             if dont_record_trace:
                 self._resume(wait=True)
+                self.perform_scheduled_operations()
             else:
                 self.resume(wait=True)
 
@@ -3010,6 +3533,7 @@ class BaseModelEngine(BaseModel, ABC):
             time: Time to rewind to or time to rewind by (timedelta).
 
         """
+        self.check_interactive()
         if time is None:
             time = self.start_time
         elif isinstance(time, int):
@@ -3039,12 +3563,21 @@ class BaseModelEngine(BaseModel, ABC):
                 if t in history:
                     for action in history[t]:
                         logger.debug(f"Replaying t={t}: {action}")
-                        getattr(self, action[0])(
-                            action[1], *action[2], **action[3])
+                        self.perform_operation(action)
                 if t in trace:
                     self.record_trace()
         if time > self.current_time:
             self.fast_forward(time, dont_record_trace=True)
+
+    def perform_scheduled_operations(self) -> None:
+        r"""Complete any scheduled actions for the current time."""
+        for t, action in self.operation_schedule.items_records(
+                maxtime=self.current_time, mark_completed=True):
+            assert t <= self.current_time
+            logger.debug(f"Performing scheduled action at "
+                         f"t={self.current_time} "
+                         f"(scheduled for {t}): {action}")
+            self.perform_operation(action, dont_record=True)
 
     def resume(self, wait: Optional[bool] = False,
                dont_record_trace: Optional[bool] = False) -> dict:
@@ -3060,6 +3593,7 @@ class BaseModelEngine(BaseModel, ABC):
                 simulation. If output_vars is not set, this will be empty.
 
         """
+        self.check_interactive()
         out = None
         if not dont_record_trace:
             out = self.record_trace()
@@ -3067,6 +3601,7 @@ class BaseModelEngine(BaseModel, ABC):
             self.fast_forward(self.timestep, dont_record_trace=True)
             return out
         self._resume(wait=wait)
+        self.perform_scheduled_operations()
         return out
 
     @abstractmethod
@@ -3431,6 +3966,7 @@ class _ModelEnvMeta(type(BaseModel)):
 
     def __new__(mcs, name: str, bases: Tuple[type, ...],
                 namespace: Dict[str, Any], **kwargs: Any):
+        r"""Create and return a new instance."""
         cls = super().__new__(mcs, name, bases, namespace, **kwargs)
         simulator_engine = namespace.get('MODEL_ENGINE_CLASS', None)
         simulator_name = None

@@ -1,3 +1,5 @@
+r"""FastAPI server for interactive simulator sessions."""
+
 import os
 import json
 import uuid
@@ -15,6 +17,7 @@ from pydantic_settings import CLI_SUPPRESS
 from fastapi import HTTPException, FastAPI
 import uvicorn
 from . import registered_simulators, get_simulator_class
+from .base import _SimulatorEngineMeta
 from .utils import logger
 
 
@@ -198,7 +201,7 @@ def _json_schema_extra_server(schema: dict):
     return schema
 
 
-class EndPointRegistry(type(BaseModel)):
+class EndPointRegistry(_SimulatorEngineMeta):
     r"""Metaclass for registerying and managing simulator endpoint
     classes."""
 
@@ -389,7 +392,10 @@ class EndPointModelMixin(EndPointBase):
                      and v.json_schema_extra.get(
                          "hidden_for_server", False)))):
                 continue
-            if v.examples:
+            if ((hasattr(v, "simulator_metadata")
+                 and "server_default" in v.simulator_metadata)):
+                v.default = v.simulator_metadata["server_default"]
+            elif v.examples:
                 v.default = v.examples[0]
                 continue
         out.model_rebuild(force=True)

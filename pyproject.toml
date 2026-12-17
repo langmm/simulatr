@@ -10,13 +10,16 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "simulatr"
+readme = "README.md"
 dynamic = [
   "version",
-  "readme",
 ]
 dependencies = [
+    "earthaccess",
     "fastapi",
     "gymnasium",
+    "h5py",
+    "matplotlib",
     "msgpack",
     "numpy>=1.13.0",
     "pandas",
@@ -24,7 +27,11 @@ dependencies = [
     "pydantic",
     "pydantic-settings",
     "pyzmq",
+    "rasterio",
     "requests",
+    "scipy",
+    "timezonefinder",
+    "yggdrasil-python-rapidjson",
 ]
 
 description = "Gym environment for reinforcement learning using ApsimX"
@@ -45,13 +52,12 @@ classifiers = [
   "Intended Audience :: Science/Research",
   "Natural Language :: English",
   "Programming Language :: Python :: 3",
-  "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
 ]
-requires-python = ">= 3.10"
+requires-python = ">= 3.11"
 
 # [project.scripts]
 [project.entry-points.console_scripts]
@@ -70,9 +76,12 @@ dev = [
   'flake8',
   'git-changelog',
   'myst-parser',
+  'numpydoc',
   'pytest',
   'pytest-cov',
   'sphinx',
+  'sphinx-book-theme',
+  'sphinx-copybutton',
   'tox',
 ]
 
@@ -91,9 +100,6 @@ fallback_version = "0.0.1"
 scm.git.describe_command = ["git", "describe", "--tags", "--long", "--match", "v*"]
 version_file = "simulatr/_version.py"
 
-[tool.setuptools.dynamic]
-readme = {file = ["README.md", "CHANGELOG.md"]}
-
 [tool.flake8]
 max-line-length = 88
 
@@ -104,15 +110,22 @@ norecursedirs = [
 ]
 testpaths = "tests" 
 filterwarnings = [
-  "error",
-  # Error from pandas use of tzinfo
-  "ignore:((.|\n)*)datetime\\.datetime\\.utcfromtimestamp((.|\n)*):DeprecationWarning:pytz.*",
-  "ignore:((.|\n)*)datetime\\.datetime\\.utcfromtimestamp((.|\n)*):DeprecationWarning:pandas.*",
-  "ignore:((.|\n)*)datetime\\.datetime\\.utcfromtimestamp((.|\n)*):DeprecationWarning:dateutil.*",
+  "ignore",
+  "error:::simulatr",
+  # "error",
+  # # Error from pandas use of tzinfo
+  # "ignore:((.|\n)*)datetime\\.datetime\\.utcfromtimestamp((.|\n)*):DeprecationWarning:pytz.*",
+  # "ignore:((.|\n)*)datetime\\.datetime\\.utcfromtimestamp((.|\n)*):DeprecationWarning:pandas.*",
+  # "ignore:((.|\n)*)datetime\\.datetime\\.utcfromtimestamp((.|\n)*):DeprecationWarning:dateutil.*",
+  # "ignore:((.|\n)*)will be accessed as an attribute((.|\n)*):FutureWarning:earthaccess.*",
+  # "ignore:((.|\n)*)is an invalid escape sequence((.|\n)*):SyntaxWarning:DSSATTools.*",
+  # "ignore:((.|\n)*)is an invalid escape sequence((.|\n)*):DeprecationWarning:DSSATTools.*",
+  # "ignore:((.|\n)*)is a major upgrade((.|\n)*):DeprecationWarning:DSSATTools.*",
+  # "ignore:((.|\n)*)invalid escape sequence((.|\n)*):SyntaxWarning:DSSATTools.*",
 ]
 markers = [
   "slow: marks tests as slow (enable with '--run-slow')",
-  "unstable: marks tests as being unstable (enable with --run-unstable)",
+  "download: marks tests as executing a data download (enable with --run-download)",
 ]
 addopts = ["-p", "pytest_cov"]
 
@@ -183,7 +196,6 @@ exclude = '''
   | _version\.py
 )/
 '''
-
 
 [tool.git-changelog]
 template = "keepachangelog"

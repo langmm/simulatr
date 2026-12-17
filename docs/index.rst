@@ -1,14 +1,17 @@
+.. include:: intro.rst
+
 .. toctree::
-   :maxdepth: 2
+   :maxdepth: 1
    :caption: Contents
 
    intro
    usage
+   pixi
    cli
    api
    server
    dev
-   models
+   simulators
    history
 
 Indices and tables

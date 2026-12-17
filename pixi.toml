@@ -1,15 +1,18 @@
 [workspace]
 name = "simulatr"
-version = "0.0.1"
+version = "0.2.0"
 description = "Gym environment for reinforcement learning using process-based simulators like crop growth models"
 authors = ["Meagan Lang <langmm.astro@gmail.com>"]
 channels = ["conda-forge"]
 platforms = ["osx-64", "osx-arm64", "linux-64", "linux-aarch64", "win-64"]
 
 [dependencies]
-python = ">=3.10,<3.15"
+python = ">=3.11,<3.15"
+earthaccess = "*"
 fastapi = "*"
 gymnasium = "*"
+h5py = "*"
+matplotlib = "*"
 msgpack-python = "*"
 numpy = ">=1.13.0"
 pandas = "*"
@@ -17,7 +20,11 @@ psutil = "*"
 pydantic = "*"
 pydantic-settings = "*"
 pyzmq = "*"
+rasterio = "*"
 requests = "*"
+scipy = "*"
+timezonefinder = "*"
+yggdrasil-python-rapidjson = "*"
 
 [pypi-dependencies]
 simulatr = { path = ".", editable = true }
@@ -25,21 +32,28 @@ simulatr = { path = ".", editable = true }
 [feature.dev.dependencies]
 conda-index = "*"
 flake8 = "*"
+gh = "*"
+git = "*"
 git-changelog = "*"
+git-cliff = "*"
 myst-parser = "*"
+numpydoc = "*"
 pytest = "*"
 pytest-cov = "*"
 python-build = "*"
 sphinx = "*"
+sphinx-book-theme = "*"
+sphinx-copybutton = "*"
 tox = "*"
 
 [feature.dev.tasks]
 test = { cmd = "pytest", description = "Run the test suite" }
 lint = { cmd = "flake8 simulatr tests", description = "Lint the codebase" }
-docs = { cmd = "sphinx-build docs docs/_build", description = "Build the documentation" }
+docs = { cmd = "sphinx-build docs docs/_build", description = "Build the documentation", env = { PYTHONNOUSERSITE = "1" } }
+doctest = { cmd = "sphinx-build -b doctest docs docs/_build/doctest", description = "Run documentation doctests", env = { PYTHONNOUSERSITE = "1" } }
 changelog = {
-    cmd = "git-changelog",
-    description = "Update the change log"
+    cmd = "git-cliff --unreleased --bump --prepend",
+    description = "Update the change log",
 }
 build-conda = {
     cmd = "pixi publish --path recipe --target-dir build",
@@ -60,14 +74,42 @@ run-docker-server = {
     ],
     description = "Run a docker container launching a simulator server",
 }
+setup-hooks = {
+    description = "Enable the tracked git hooks in githooks/",
+    cmd = "git config core.hooksPath githooks",
+}
+refresh-scripts = {
+    description = "Copy the update_version.py script from yggdrasil_rapidjson",
+    cmd = """
+    cp ../yggdrasil_rapidjson/scripts/update_version.py ./utils
+    sed -i.bak 's/1.2.3.4/1.2.3/g' ./utils/update_version.py
+    """,
+}
+update-version = {
+    description = "Update the version",
+    cmd = "python utils/update_version.py",
+    depends-on = ["refresh-scripts"],
+}
+make-release = {
+    description = "Create a release tag, bumping the version in various locations",
+    cmd  = "python utils/update_version.py --changelog --commit --tag=push --release",
+    depends-on = ["refresh-scripts"],
+}
 
 [feature.apsimx.dependencies]
-dotnet = ">=8.0.0,<9.0.0"
+dotnet = ">=10.0.0,<11.0.0"
 gtk3 = "*"
 git = "*"
 
-[feature.py310.dependencies]
-python = "3.10.*"
+[feature.dssat.dependencies]
+cmake = "*"
+make = "*"
+fortran-compiler = "*"
+git = "*"
+chardet = "<6.0.0"  # DSSATTools add chardet, but requests requires this
+
+[feature.dssat.pypi-dependencies]
+DSSATTools = ">=3.0.0"
 
 [feature.py311.dependencies]
 python = "3.11.*"
@@ -82,11 +124,10 @@ python = "3.13.*"
 python = "3.14.*"
 
 [environments]
-default = []
-py310 = ["dev", "py310", "apsimx"]
 py311 = ["dev", "py311", "apsimx"]
 py312 = ["dev", "py312", "apsimx"]
 py313 = ["dev", "py313", "apsimx"]
 py314 = ["dev", "py314", "apsimx"]
-dev = ["dev", "py313", "apsimx"]
+default = ["dev", "py313", "apsimx", "dssat"]
+dev = ["dev", "py311", "apsimx", "dssat"]
 prod = ["py313", "apsimx"]

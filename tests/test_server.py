@@ -25,7 +25,7 @@ def ping_address():
 
 
 @pytest.fixture(scope="session")
-def local_service(ping_address, pytestconfig, simulator):
+def local_service(ping_address, pytestconfig, simulator, data_dir):
 
     @contextlib.contextmanager
     def _local_service(host="127.0.0.1", port=5000, docker=False):
@@ -39,7 +39,8 @@ def local_service(ping_address, pytestconfig, simulator):
                 cmd = (
                     f"python -m simulatr serve "
                     f"--host {host} --port {port} "
-                    f"--allow-shutdown --log-level DEBUG"
+                    f"--allow-shutdown --log-level DEBUG "
+                    f"--data-dir {data_dir} --disable-downloads"
                 )
             p = utils.start_subprocess(cmd.split())
             try:
@@ -64,11 +65,18 @@ def local_service(ping_address, pytestconfig, simulator):
 
 
 @pytest.fixture(scope="session")
-def service_address(pytestconfig, local_service):
+def service_address(pytestconfig, local_service,
+                    alternate_data_dir):
     location = pytestconfig.getoption("service_location")
     if location in ["local", "docker"]:
-        with local_service(docker=(location == "docker")) as out:
-            yield out
+        if location == "docker":
+            with local_service(docker=(location == "docker")) as out:
+                yield out
+        else:
+            with alternate_data_dir(skip_keys=["HUMERIS"],
+                                    download_disabled=True):
+                with local_service(docker=(location == "docker")) as out:
+                    yield out
     else:
         yield os.environ.get("SIMULATR_REMOTE_SERVER_ADDRESS", None)
 

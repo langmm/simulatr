@@ -1,3 +1,5 @@
+r"""Shared utility helpers, configuration, and metaclasses for simulatr."""
+
 import os
 import threading
 import subprocess
@@ -6,8 +8,13 @@ import logging
 import typing
 import argparse
 import datetime
+import numpy as np
+import warnings
+from yggdrasil_rapidjson import units
 from functools import cached_property
-from typing import Optional, Union, Any, List, ClassVar, Tuple, Dict
+from typing import (
+    Optional, Union, Any, List, ClassVar, Tuple, Dict, Callable
+)
 from pydantic import BaseModel, PrivateAttr, ConfigDict, Field
 from pydantic.json_schema import SkipJsonSchema
 from collections import OrderedDict
@@ -20,26 +27,151 @@ cfg = PackageConfig(
     'simulatr',
     defaults={
         'directories': {
+            'source': _pkgdir,
             'output': os.path.join(os.getcwd(), 'output'),
             'models': os.path.join(os.getcwd(), 'models'),
             'apsimx': os.path.join(os.getcwd(), 'models', 'apsimx'),
+            'apsimx_data': os.path.join(_pkgdir, 'apsimx_data'),
             'scratch': os.path.join(os.getcwd(), 'scratch'),
-            'nasa_power_weather_data': os.path.join(
-                os.getcwd(), 'nasa_power_weather_data'),
-            'isric_soil_data': os.path.join(
-                os.getcwd(), 'isric_soil_data'),
+            'validation': os.path.join(os.getcwd(), 'validation'),
         },
         'urls': {
             'n8n_api': "https://tools.uiuc.chat/api/v1",
         },
+        'apsimx': {
+            'url': "https://github.com/APSIMInitiative/ApsimX.git",
+            # This version uses dotnet 8
+            # 'dotnet_version': '8.0',
+            # 'commit': '331bfae1fef2ef51b8792f5575dea7bb818b4694',
+            # 'serialization': 'msgpack',
+            # This version uses dotnet 10
+            'commit': '62009e529d5e9c5a37ed8a692ed3af301cc45c81',
+            'dotnet_version': '10.0',
+            'serialization': 'json',
+        },
     },
 )
-cfg.setdefaults(
-    directories={
-        'source': _pkgdir,
-        'apsimx_data': os.path.join(_pkgdir, 'apsimx_data'),
-    },
-)
+
+
+class NoDefault:
+    r"""Dummy class for defaults."""
+    pass
+
+
+def string_to_datetime(out: Any, only_date: Optional[bool] = False):
+    r"""Convert an object to a datetime.
+
+    Args:
+        out: Object to convert.
+        only_date: If True, return a date object.
+
+    Returns:
+        Converted object.
+
+    """
+    if isinstance(out, str):
+        if only_date:
+            return datetime.date.fromisoformat(out)
+        return datetime.datetime.fromisoformat(out)
+    elif isinstance(out, datetime.datetime):
+        if only_date:
+            return out.date()
+    elif isinstance(out, datetime.date):
+        return out
+    elif isinstance(out, np.ndarray):
+        if isinstance(out[0], (datetime.date, datetime.datetime)):
+            return out
+        elif np.issubdtype(out.dtype, np.datetime64):
+            return out
+        elif isinstance(out[0], str):
+            out = out.astype(str)
+            try:
+                datetime.datetime.fromisoformat(out[0])
+            except ValueError:
+                out = np.array([
+                    datetime.datetime.strptime(
+                        x, "%Y-%m-%d %H:%M:%S %Z").isoformat()
+                    for x in out
+                ], dtype=str)
+        else:
+            return out
+    elif not (isinstance(out, np.ndarray)
+              and np.issubdtype(out.dtype, str)):
+        return out
+    with warnings.catch_warnings(record=True) as caught_warnings:
+        warnings.simplefilter("always", UserWarning)
+        out2 = out.astype('datetime64[ns]')
+    if not caught_warnings:
+        return out2
+    import pandas as pd
+    return pd.to_datetime(out, utc=True).tz_convert(None).to_numpy(
+        dtype="datetime64[ns]")
+
+
+def is_scalar(x):
+    r"""Check whether it is scalar."""
+    if np.isscalar(x):
+        return True
+    return False
+
+
+# TODO: These can be removed once ufuncs fixed in yggdrasil_rapidjson
+
+def has_units(x):
+    r"""Check whether an instance has units."""
+    return isinstance(x, (units.Quantity, units.QuantityArray))
+
+
+def matching_unit_type(*match_to):
+    r"""Matching unit type."""
+    for x in match_to:
+        if ((isinstance(x, list)
+             or (isinstance(x, np.ndarray)
+                 and not isinstance(x, units.Quantity)))):
+            return units.QuantityArray
+    return units.Quantity
+
+
+def match_unit_type(value, value_units, *match_to):
+    r"""Match unit type."""
+    unit_type = matching_unit_type(*match_to)
+    return unit_type(value, value_units)
+
+
+def round(x, **kwargs):
+    r"""Round."""
+    if has_units(x):
+        unit_type = matching_unit_type(x)
+        return unit_type(np.round(x.value, **kwargs), x.units)
+    return np.round(x, **kwargs)
+
+
+def mean(x):
+    r"""Mean."""
+    if has_units(x):
+        return units.Quantity(np.mean(x.value), x.units)
+    return np.mean(x)
+
+
+def log(x):
+    r"""Log."""
+    if has_units(x) and x.is_dimensionless():
+        return np.log(x.value)
+    return np.log(x)
+
+
+def exp(x):
+    r"""Exp."""
+    if has_units(x) and x.is_dimensionless():
+        return np.exp(x.value)
+    return np.exp(x)
+
+
+def pow(x, y):
+    r"""Pow."""
+    if has_units(x) and x.is_dimensionless():
+        return np.pow(x.value, y)
+    return np.pow(x, y)
 
 
 def start_subprocess(*args, **kwargs) -> subprocess.Popen:
@@ -112,8 +244,9 @@ def kill_subprocess(process: subprocess.Popen, timeout: int = 1):
     process.wait(timeout=timeout)
 
 
-def partialclone(repourl: str, dst: str = None,
-                 patterns: List[str] = []):
+def partialclone(repourl: str, dst: Optional[str] = None,
+                 patterns: Optional[List[str]] = [],
+                 commit: Optional[str] = None):
     r"""Clone a git repository, only including certain files/directories.
 
     Args:
@@ -121,6 +254,7 @@ def partialclone(repourl: str, dst: str = None,
         dst: Directory that the repository should be cloned into.
         patterns: One or more patterns specifying which files/directories
             to include in the cloned repository.
+        commit: SHA for the commit that should be cloned.
 
     """
     import tempfile
@@ -131,6 +265,11 @@ def partialclone(repourl: str, dst: str = None,
         if not os.path.isdir(dst):
             subprocess.run(
                 ["git", "clone", repourl, dst], check=True)
+        if commit:
+            subprocess.run(
+                ["git", "switch", "--detach", commit], check=True,
+                cwd=dst,
+            )
         return
     with tempfile.TemporaryDirectory() as tmpdir:
         fpattern = os.path.join(tmpdir, "patterns.txt")
@@ -145,8 +284,16 @@ def partialclone(repourl: str, dst: str = None,
                 shell=True, check=True, cwd=dst)
         cmds = [
             f"git sparse-checkout set --stdin < {fpattern}",
-            "git read-tree -mu HEAD",
         ]
+        if commit:
+            cmds += [
+                f"git fetch --depth 1 origin {commit}",
+                "git read-tree -mu FETCH_HEAD",
+            ]
+        else:
+            cmds += [
+                "git read-tree -mu HEAD",
+            ]
         for cmd in cmds:
             subprocess.run(cmd, shell=True, check=True,
                            cwd=dst)
@@ -155,7 +302,7 @@ def partialclone(repourl: str, dst: str = None,
     # pprint.pprint(sorted(glob.glob(os.path.join(dst, "*"))))
 
 
-def promptuser(prompt: str, _gha_default: str = ""):
+def promptuser(prompt: str, _gha_default: str = "") -> str:
     r"""Prompt for input from the user. Set to default if GITHUB_ACTIONS
     environment variable is set.
 
@@ -170,6 +317,30 @@ def promptuser(prompt: str, _gha_default: str = ""):
     if os.environ.get("GITHUB_ACTIONS", None):
         return _gha_default
     return input(prompt)
+
+
+def promptuser_boolean(prompt: str, _gha_default: bool = True) -> bool:
+    r"""Prompt for yes or no input from the user. Set to default if
+    GITHUB_ACTIONS environment variable is set.
+
+    Args:
+        prompt: Prompt to provide the user with.
+        _gha_default: Default when GITHUB_ACTIONS set.
+
+    Returns:
+        bool: User response.
+
+    """
+    if os.environ.get("GITHUB_ACTIONS", None):
+        return True
+    ans = ""
+    ans_yes = ["y", "yes"]
+    ans_all = ans_yes + ["n", "no"]
+    while ans.lower() not in ans_all:
+        ans = promptuser(f"{prompt} [Y/N] ")
+        if ans.lower() in ans_all:
+            return (ans.lower() in ans_yes)
+        print(f"Invalid answer \"{ans}\". Please answer Y or N...")
 
 
 class LogPipe(threading.Thread):
@@ -227,6 +398,54 @@ class LogPipe(threading.Thread):
             if self.terminated.is_set():
                 break
         self.terminated.set()
+
+
+def readonly_cached_property(method: Callable) -> Callable:
+    r"""Decorator for a read-only cached property.
+
+    Args:
+        method: Method to wrap.
+
+    """
+
+    name = method.__qualname__.rsplit('.', 1)[-1]
+
+    @property
+    def _readonly_cached_property(self) -> Any:
+        r"""Get the cached property value, computing it if needed."""
+        if name not in self._cached_properties:
+            self._cached_properties[name] = method(self)
+        return self._cached_properties[name]
+
+    return _readonly_cached_property
+
+
+class CachedPropertyMixin:
+    r"""Mixin class for enabling read-only cached properties."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        r"""Initialize the cached property mixin.
+
+        Args:
+            *args: Positional arguments passed to the parent class.
+            **kwargs: Keyword arguments passed to the parent class.
+
+        """
+        self._cached_properties = {}
+        super().__init__(*args, **kwargs)
+
+    def _clear_cached_property(self, name: str) -> None:
+        r"""Remove a cached property value.
+
+        Args:
+            name: Name of the property to clear.
+
+        """
+        self._cached_properties.pop(name, None)
+
+    def _clear_cached_properties(self) -> None:
+        r"""Clear all cached property values."""
+        self._cached_properties.clear()
 
 
 class SkipFieldType(BaseException):
@@ -460,8 +679,9 @@ class FieldSource(BaseModel):
                 continue
 
 
-def create_registry_metaclass(key_attr: str | tuple = "_NAME",
-                              base_type: type = None):
+def create_registry_metaclass(key_attr: Optional[str | tuple] = "_NAME",
+                              base_type: Optional[type] = None,
+                              noninheritable_attr: Optional[dict] = {}):
     r"""Class factor for creating a metaclass for registering
     classes.
 
@@ -469,6 +689,9 @@ def create_registry_metaclass(key_attr: str | tuple = "_NAME",
         key_attr: Attribute(s) that should be used to register classes.
         base_type: Type that classes using this metaclass will inherit
             from.
+        noninheritable_attr: Dictionary of class attributes that should
+            not be inherited and the value they should be reset to in
+            child classes.
 
     Returns:
         type: New registr metaclass.
@@ -488,12 +711,20 @@ def create_registry_metaclass(key_attr: str | tuple = "_NAME",
 
         def __new__(mcs, name: str, bases: Tuple[type, ...],
                     namespace: Dict[str, Any], **kwargs: Any):
+            r"""Create and return a new instance."""
             cls = super().__new__(mcs, name, bases, namespace, **kwargs)
+            for k, v in noninheritable_attr.items():
+                if getattr(cls, k, v) != v and k not in namespace:
+                    # Prevent inheritance (e.g. so that this can be used
+                    #   for base classes that should not be tested
+                    #   directly)
+                    setattr(cls, k, v)
             mcs._register(cls)
             return cls
 
         @classmethod
         def _get_key(mcs, cls):
+            r"""Get key."""
             if isinstance(mcs._registry_attr, tuple):
                 return tuple([getattr(cls, k, None)
                               for k in mcs._registry_attr])
@@ -501,8 +732,11 @@ def create_registry_metaclass(key_attr: str | tuple = "_NAME",
 
         @classmethod
         def _register(mcs, cls):
+            r"""Register the item."""
+            if hasattr(cls, "_on_registration"):
+                cls._on_registration(cls)
             key = mcs._get_key(cls)
-            if None in key:
+            if None in key[:-1]:
                 return
             dst = mcs._registry
             for k in key[:-1]:
@@ -510,6 +744,45 @@ def create_registry_metaclass(key_attr: str | tuple = "_NAME",
                 dst = dst[k]
             assert key[-1] not in dst
             dst[key[-1]] = cls
+
+        @classmethod
+        def get_registry(mcs, *partial_key: Any):
+            r"""Get the registry."""
+            out = mcs._registry
+            for k in partial_key:
+                out = out[k]
+            return out
+
+        @classmethod
+        def _recurse_items(mcs, key, value):
+            r"""Recurse items."""
+            if isinstance(value, OrderedDict):
+                for k, v in value.items():
+                    knested = tuple(*key, k)
+                    for knext, vnext in mcs._recurse_items(knested, v):
+                        yield knext, vnext
+            else:
+                assert key
+                yield key, value
+
+        @classmethod
+        def items(mcs, *partial_key: Any):
+            r"""Items."""
+            registry = mcs.get_registry(*partial_key)
+            for k, v in mcs._recurse_items(tuple(), registry):
+                yield (k, v)
+
+        @classmethod
+        def keys(mcs, *partial_key: Any):
+            r"""Keys."""
+            for k, v in mcs.items(*partial_key):
+                yield k
+
+        @classmethod
+        def values(mcs, *partial_key: Any):
+            r"""Values."""
+            for k, v in mcs.items(*partial_key):
+                yield v
 
         @classmethod
         def registered_classes(mcs) -> List[str]:

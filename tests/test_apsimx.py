@@ -1,18 +1,54 @@
 import os
 import datetime
 import pytest
-from simulatr.apsimx import ApsimXEngine
+from simulatr.apsimx import ApsimXFile, ApsimXEngine
+
+
+_available_crops = ApsimXFile.available_crops([
+    "cereal",
+    # Errors may be due to missing "Models.Soils.SoilCrop, Models"
+    # Some of the remaining models have multiple SoilCrop entries for
+    # other crops or "Models.Soils.InitialWater, Models" and
+    # "Models.Soils.Sample, Models" instead
+    # "legume",  # Error about LL below air dry value
+    # "oilseed",  # Error about water initial value exceeding saturation
+    # "cover",  # Error about the graph
+    # "root",  # Error about water initial value exceeding saturation
+])
+# Sorghum gives an error about conversion to PMF
+_remove = ["Wheat", "Sorghum"]
+for k in _remove:
+    if k in _available_crops:
+        _available_crops.remove(k)
 
 
 class TestApsimX:
     r"""Test class for ensuring that apsimx is producing consistent
     results."""
 
-    @pytest.fixture(scope="class", params=[
+    @pytest.fixture(scope="class", params=([
+        ({
+            "crop_name": k.title(),
+            # "start_time": datetime.datetime(year=1991, month=1, day=1),
+            # "end_time": datetime.datetime(year=1991, month=11, day=5),
+            # "latitude": 40.1164,
+            # "longitude": -88.2434,
+        }, False)
+        for k in _available_crops
+    ] + [
         ("SimpleWheat.apsimx", None),
         ("SimpleWheatUnmanaged.apsimx", None),
         ({"crop_name": "Wheat"},
          "SimpleWheatUnmanaged.Report.csv.expected"),
+        ({
+            "crop_name": "Wheat",
+            "sow_at_start": True,
+            "harvest_at_end": True,
+          },
+         "SimpleWheatScheduledSowHarvest.Report.csv.expected"),
+        ({"crop_name": "Wheat", "weed_name": "Oats",
+          "weed_variety": "Drummond"},
+         "WheatOatsWeed.Report.csv.expected"),
         ("SimpleWheatUnmanagedChampaign.apsimx", None),
         ({
             "crop_name": "Wheat",
@@ -20,16 +56,49 @@ class TestApsimX:
             "end_time": datetime.datetime(year=1991, month=11, day=5),
             "latitude": 40.1164,
             "longitude": -88.2434,
+            "dont_fetch_soil": True,
           },
          "SimpleWheatUnmanagedChampaign.Report.csv.expected"),
-    ], ids=[
+        ({
+            "crop_name": "Wheat",
+            "start_time": datetime.datetime(year=1991, month=1, day=1),
+            "end_time": datetime.datetime(year=1991, month=11, day=5),
+            "latitude": 40.1164,
+            "longitude": -88.2434,
+            "soil_src": "soilmat_data",
+          },
+         "SimpleWheatUnmanagedChampaignSoilMat.Report.csv.expected"),
+        ({
+            "crop_name": "Wheat",
+            "start_time": datetime.datetime(year=1991, month=1, day=1),
+            "end_time": datetime.datetime(year=1991, month=11, day=5),
+            "latitude": 40.1164,
+            "longitude": -88.2434,
+            "soil_src": "isric_soilgrids_data",
+          },
+         "SimpleWheatUnmanagedChampaignSoilGrids.Report.csv.expected"),
+    ]), ids=([
+        f"{k.lower()}-generated-nocheck" for k in _available_crops
+    ] + [
         "wheat", "wheat-unmanaged", "wheat-generated",
+        "wheat-generated-scheduled",
+        "wheat-weed-generated",
         "wheat-unmanaged-champaign",
         "wheat-generated-champaign",
-    ])
+        "wheat-generated-champaign-soilmat",
+        "wheat-generated-champaign-soilgrids",
+    ]))
     @classmethod
     def parameters(cls, request):
         return request.param
+
+    @pytest.fixture(scope="class", autouse=True)
+    @classmethod
+    def using_test_data(cls, data_dir, alternate_data_dir):
+        with alternate_data_dir(data_dir,
+                                skip_keys=["HUMERIS"],
+                                download_disabled=True):
+            yield
 
     @pytest.fixture(scope="class")
     @classmethod
@@ -45,8 +114,14 @@ class TestApsimX:
             return out
         assert isinstance(parameters[0], dict)
         crop_name = parameters[0]['crop_name']
+        weed_name = parameters[0].get("weed_name", "")
         kws = {k: v for k, v in parameters[0].items() if k != "crop_name"}
-        out = os.path.join(data_dir, f"{crop_name}Generated.apsimx")
+        if "latitude" not in kws or kws.get("dont_fetch_soil", False):
+            out = os.path.join(
+                data_dir, f"{crop_name}{weed_name}Generated.apsimx")
+        else:
+            out = os.path.join(
+                data_dir, f"{crop_name}{weed_name}GeneratedSoil.apsimx")
         assert not os.path.isfile(out)
         fout = ApsimXEngine.INPUT_FILE_TYPE.from_crop_name(
             crop_name, dst=out, **kws)
@@ -62,12 +137,16 @@ class TestApsimX:
 
     @pytest.fixture(scope="class")
     @classmethod
-    def expected_file(cls, data_dir, parameters, output_file):
+    def expected_file(cls, data_dir, parameters, output_file,
+                      create_missing_data):
         if parameters[1]:
             out = os.path.join(data_dir, parameters[1])
+        elif parameters[1] is False:
+            return False
         else:
             out = output_file + ".expected"
-        assert os.path.isfile(out)
+        if not create_missing_data:
+            assert os.path.isfile(out)
         return out
 
     @pytest.fixture(scope="class")
@@ -112,7 +191,7 @@ class TestApsimX:
         return _compare_reports
 
     def test_run(self, input_file, expected_file, output_file,
-                 compare_reports, products):
+                 compare_reports, products, create_missing_data):
         try:
             process = ApsimXEngine.start_direct_subprocess(
                 input_file,
@@ -120,7 +199,10 @@ class TestApsimX:
             )
             process.wait(10)
             assert os.path.isfile(output_file)
-            compare_reports(output_file, expected_file)
+            if expected_file:
+                if create_missing_data:
+                    create_missing_data(output_file, expected_file)
+                compare_reports(output_file, expected_file)
         finally:
             for x in products:
                 if os.path.isfile(x):

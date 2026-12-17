@@ -1,3 +1,5 @@
+r"""Crop-model base classes for files, engines, prompts, and environments."""
+
 import os
 import numpy as np
 import datetime
@@ -5,16 +7,21 @@ from abc import abstractmethod
 from typing import Optional, List, Any, ClassVar
 from pydantic import ConfigDict, Field, field_validator
 from pydantic.json_schema import SkipJsonSchema
+from pydantic_settings import CliSuppress
 from .base import (
-    NoDefault,
+    SimulatorFieldInfo,
     BaseModelFile, BaseModelEngine,
     BaseModelLLMPromptGenerator, BaseModelEnv,
 )
+from .data import BaseWeatherFile, BaseSoilFile
 from . import logger
+from .utils import NoDefault
 
 
 class CropModelFile(BaseModelFile):
     r"""Base class for managing crop model input files."""
+
+    NAME: ClassVar[str] = "crop"
 
     @classmethod
     @abstractmethod
@@ -58,6 +65,10 @@ class CropModelFile(BaseModelFile):
         for alias in [crop_name, crop_name.lower(), crop_name.title()]:
             if alias in available_crops:
                 return alias
+        available_crops_lower = [x.lower() for x in available_crops]
+        if crop_name.lower() in available_crops_lower:
+            return available_crops[available_crops_lower.index(
+                crop_name.lower())]
         raise NotImplementedError(
             f"Invalid crop name \"{crop_name}\". "
             f"Valid crop names are:\n\t"
@@ -65,23 +76,71 @@ class CropModelFile(BaseModelFile):
 
     @classmethod
     @abstractmethod
-    def from_crop_name(cls, crop_name: str, dst: str | None = None,
-                       interactive: bool = False,
-                       actions: List[str] | None = None) -> "CropModelFile":
+    def from_crop_name(cls, crop_name: str,
+                       crop_variety: Optional[str | None] = None,
+                       dst: Optional[str | None] = None,
+                       directory: Optional[str | None] = None,
+                       interactive: Optional[bool] = False,
+                       actions: Optional[List[str] | None] = None,
+                       **kwargs: Any) -> "CropModelFile":
         r"""Create an input model file for a given crop name.
 
         Args:
             crop_name: Crop name.
+            crop_variety: Crop variety.
             dst: Path to the location where the generated file should
                 be saved.
+            directory: Directory where the generated file should be
+                saved (only used if dst is not provided).
             interactive: If True, make the file interactive.
             actions: Interactive actions that should be added.
+            \*\*kwargs: Additional keyword arguments are treated as
+                parameter key/value pairs.
 
         Returns:
             CropModelFile: Constructed model input file.
 
         """
         raise NotImplementedError  # pragma: no cover
+
+    @classmethod
+    def create_from_parameters(cls, dst: Optional[str | None] = None,
+                               directory: Optional[str | None] = None,
+                               interactive: Optional[bool] = False,
+                               actions: Optional[List[str] | None] = None,
+                               **kwargs: Any) -> "BaseModelFile":
+        r"""Create an input model file for a given set of parameters.
+
+        Args:
+            dst: Path to the location where the generated file should
+                be saved.
+            directory: Directory where the generated file should be
+                saved (only used if dst is not provided).
+            interactive: If True, make the file interactive.
+            actions: Interactive actions that should be added.
+            \*\*kwargs: Additional keyword arguments are treated as
+                parameter key/value pairs.
+
+        Returns:
+            BaseModelFile: Constructed model input file.
+
+        """
+        if "crop_name" in kwargs:
+            return cls.from_crop_name(
+                kwargs.pop("crop_name"),
+                dst=dst,
+                directory=directory,
+                interactive=interactive,
+                actions=actions,
+                **kwargs
+            )
+        return super().create_from_parameters(
+            dst=dst,
+            directory=directory,
+            interactive=interactive,
+            actions=actions,
+            **kwargs
+        )
 
     @BaseModelFile.parameter_property
     def crop_name(self) -> str:
@@ -111,35 +170,12 @@ class CropModelFile(BaseModelFile):
 
 
 class CropModelEngine(BaseModelEngine):
-    r"""Class for managining communication with a crop simulation model.
-
-    Args:
-        model_file: Path to one or more model input files.
-        crop_name: Name of the crop.
-        crop_variety: Name of the crop variety/cultivar.
-        sow_date: Date that the crop should be sown.
-        harvest_date: Date that the crop should be harvested.
-        season_length: Time between sowing and harvest. Only used if
-            only one of sow_date or harvest_date are used. If an integer
-            is provided, it is assumed to be in units of days.
-        year: Year to use to get weather data.
-        latitude: Field latitude to use to get weather data.
-        longitude: Field longitude to use to get weather data.
-        weather_file: Path to a file containing NASA power weather data.
-        **kwargs: Additional keywords arguments are passed along to
-            BaseModelEngine.__init__.
-
-    """
+    r"""Class for managining communication with a crop simulation model."""
 
     model_config = ConfigDict(extra="allow", arbitrary_types_allowed=True)
 
-    EXPLICIT_PARAM: ClassVar[list] = BaseModelEngine.EXPLICIT_PARAM + [
-        "crop_name", "crop_variety",
-        "sow_date", "harvest_date", "season_length",
-        "latitude", "longitude", "year",
-        "weather_file", "soil_file",
-    ]
     WEATHER_FILE_TYPE: ClassVar[Any] = None
+    SOIL_FILE_TYPE: ClassVar[Any] = None
     DATE_PARAM: ClassVar[list] = BaseModelEngine.DATE_PARAM + [
         ("sow_date", "harvest_date", "season_length"),
     ]
@@ -153,48 +189,87 @@ class CropModelEngine(BaseModelEngine):
     )
     EXAMPLE_KWARGS: ClassVar[dict] = {"crop_name": "Wheat"}
 
-    crop_name: Optional[str | SkipJsonSchema[None]] = Field(
+    crop_name: Optional[str | SkipJsonSchema[None]] = SimulatorFieldInfo(
         default=None, examples=["Wheat"],
         description="Name of the crop that will be simulated")
-    crop_variety: Optional[str | SkipJsonSchema[None]] = Field(
-        default=None, examples=["Hartog"],
-        description="Name of the crop variety/cultivar that will be "
-                    "simulated")
-    sow_date: Optional[datetime.date | SkipJsonSchema[None]] = Field(
-        default=None,
-        examples=[datetime.datetime.fromisoformat("1991-01-01")],
-        description="Date that the crop should be sown (ISO 8601 format).")
-    harvest_date: Optional[datetime.date | SkipJsonSchema[None]] = Field(
-        default=None,
-        examples=[datetime.datetime.fromisoformat("1991-11-05")],
-        description="Date that the crop should be harvested "
-                    "(ISO 8601 format).")
+    crop_variety: Optional[
+        str | SkipJsonSchema[None]] = SimulatorFieldInfo(
+            default=None, examples=["Hartog"],
+            description="Name of the crop variety/cultivar that will be "
+                        "simulated")
+    sow_date: Optional[
+        datetime.date | SkipJsonSchema[None]] = SimulatorFieldInfo(
+            default=None,
+            server_default=None,
+            examples=[datetime.datetime.fromisoformat("1991-01-01")],
+            description="Date that the crop should be sown (ISO 8601 "
+                        "format).")
+    harvest_date: Optional[
+        datetime.date | SkipJsonSchema[None]] = SimulatorFieldInfo(
+            default=None,
+            server_default=None,
+            examples=[datetime.datetime.fromisoformat("1991-11-05")],
+            description="Date that the crop should be harvested "
+                        "(ISO 8601 format).")
+    sow_at_start: Optional[bool] = Field(
+        default=False,
+        description="Sow the crop at the simulation start time")
+    harvest_at_end: Optional[bool] = Field(
+        default=False,
+        description="Harvest the crop at the simulation end time")
     season_length: Optional[int | float | datetime.timedelta
-                            | SkipJsonSchema[None]] = Field(
+                            | SkipJsonSchema[None]] = SimulatorFieldInfo(
         default=None,
         examples=[datetime.timedelta(365)],
         description="Time between sowing and harvest. Only used if only "
                     "one of sow_date or harvest_date are used. If a "
                     "number is provided, it is assumed to be in units "
-                    "of days.")
-    year: Optional[int | SkipJsonSchema[None]] = Field(
+                    "of days.",
+        zero_indicates_null=True)
+    year: Optional[int | SkipJsonSchema[None]] = SimulatorFieldInfo(
         default=None,
+        server_default=None,
         examples=[1991],
-        description="Year to use to get weather data.")
-    latitude: Optional[float | SkipJsonSchema[None]] = Field(
+        description="Year to use to fetch weather/soil data.",
+        zero_indicates_null=True)
+    latitude: Optional[float | SkipJsonSchema[None]] = SimulatorFieldInfo(
         default=None,
         examples=[40.1164],
-        description="Field latitude to use to get weather data (degrees).")
-    longitude: Optional[float | SkipJsonSchema[None]] = Field(
+        description="Field latitude to use to fetch weather/soil data "
+                    "(degrees).")
+    longitude: Optional[float | SkipJsonSchema[None]] = SimulatorFieldInfo(
         default=None,
         examples=[-88.2434],
-        description="Field longitude to use to get weather data (degrees).")
-    weather_file: Optional[str | SkipJsonSchema[None]] = Field(
+        description="Field longitude to use to fetch weather/soil data "
+                    "(degrees).")
+    field_area: Optional[float | SkipJsonSchema[None]] = SimulatorFieldInfo(
         default=None,
+        examples=[1.0],
+        description="Area of the field")
+    weather_file: Optional[str | CliSuppress[BaseWeatherFile]
+                           | SkipJsonSchema[None]] = SimulatorFieldInfo(
+        default=None,
+        server_default=None,
         description="Path to a file containing weather data.")
-    soil_file: Optional[str | SkipJsonSchema[None]] = Field(
+    soil_file: Optional[str | CliSuppress[BaseSoilFile]
+                        | SkipJsonSchema[None]] = SimulatorFieldInfo(
         default=None,
+        server_default=None,
         description="Path to a file containing soil data.")
+    dont_fetch_weather: Optional[bool] = Field(
+        default=False,
+        description="Don't fetch public weather data for the specified "
+                    "time/location")
+    dont_fetch_soil: Optional[bool] = Field(
+        default=False,
+        description="Don't fetch public soil data for the specified "
+                    "time/location")
+    weather_src: Optional[str | SkipJsonSchema[None]] = Field(
+        default=None,
+        description="Public source that weather data should be fetched from")
+    soil_src: Optional[str | SkipJsonSchema[None]] = Field(
+        default=None,
+        description="Public source that soil data should be fetched from")
 
     @field_validator('sow_date', 'harvest_date', mode="before")
     @classmethod
@@ -214,35 +289,25 @@ class CropModelEngine(BaseModelEngine):
             return datetime.timedelta(days=v)
         return v
 
-    @classmethod
-    def default_server_fields(cls) -> dict:
-        r"""dict: The default fields that should be used for a server."""
-        out = super().default_server_fields()
-        out.update(
-            year=None,
-            sow_date=None,
-            harvest_date=None,
-            weather_file=None,
-            soil_file=None,
-        )
-        return out
+    def create_model_file(self, **kwargs) -> CropModelFile:
+        r"""Create the model input file.
 
-    def create_model_file(self) -> CropModelFile:
-        r"""Create a model input file.
+        Args:
+            \*\*kwargs: Keyword arguments are passed to INPUT_FILE_TYPE
+                create_from_parameters method.
 
         Returns:
-            CropModelFile: Constructed model input file.
+            BaseModelFile: Constructed model input file.
 
         """
-        if not self.crop_name:
+        if not (self.crop_name or kwargs.get("crop_name", None)):
             raise ValueError("Either model_file or crop_name must "
                              "be provided")
-        return self.INPUT_FILE_TYPE.from_crop_name(
-            self.crop_name,
-            dst=self.model_file,
-            interactive=True,
-            actions=list(self.actions.keys()),
-        )
+        if self.sow_at_start and self.sow_date is None:
+            self.sow_date = self.start_time
+        if self.harvest_at_end and self.harvest_date is None:
+            self.harvest_date = self.end_time
+        return super().create_model_file(**kwargs)
 
     def update_model_file(self) -> None:
         r"""Update the model file to make it interactive and set the
@@ -254,59 +319,101 @@ class CropModelEngine(BaseModelEngine):
         self.sync_param(["start_time", "end_time", "year"],
                         dont_update=True, required=True)
         self.sync_param("weather_file", dont_update=True)
-        download_weather_file = False
         if ((self.weather_file and not os.path.isfile(self.weather_file)
              and os.path.basename(self.weather_file) == "Dalby.met")):
             self.weather_file = self.weather_file.replace(
                 "Dalby.met", "AU_Dalby.met")
-        if self.weather_file and not os.path.isfile(self.weather_file):
-            logger.info(
-                f"The specified weather file (\"{self.weather_file}\") "
-                f"does not exist. Weather data will be downloaded from "
-                f"{self.WEATHER_FILE_TYPE.base_cls().NAME}"
-            )
-            self.del_param("weather_file")
-            download_weather_file = True
-        elif self.weather_file:
-            weather_file = self.WEATHER_FILE_TYPE(self.weather_file)
-            latitude = self.get_param("latitude", None, skip_file=True)
-            longitude = self.get_param("longitude", None, skip_file=True)
-            if not weather_file.covers_location(
-                    latitude=latitude, longitude=longitude,
-                    start=self.start_time, end=self.end_time,
+        sync_called = False
+        for category, data_cls in [
+                ("weather", self.WEATHER_FILE_TYPE),
+                ("soil", self.SOIL_FILE_TYPE),
+        ]:
+            param = f"{category}_file"
+            fname = getattr(self, param)
+            if getattr(self, f"dont_fetch_{category}"):
+                continue
+            if not (fname
+                    or self.has_param("latitude", skip_file=True)
+                    or self.has_param("longitude", skip_file=True)):
+                continue
+            if data_cls.check_file_coverage(
+                    fname,
+                    self.get_param("latitude", None, skip_file=True),
+                    self.get_param("longitude", None, skip_file=True),
+                    self.start_time, self.end_time,
             ):
-                logger.info(
-                    f"The provided weather file (valid for "
-                    f"{weather_file.start_date} to "
-                    f"{weather_file.end_date}, "
-                    f"latitude={weather_file.latitude}, "
-                    f"longitude={weather_file.longitude}) does not "
-                    f"cover the simulation range ({self.start_time} to "
-                    f"{self.end_time}, latitude={latitude}, "
-                    f"longitude={longitude}). "
-                    f"Weather data will be downloaded from "
-                    f"{self.WEATHER_FILE_TYPE.base_cls().NAME}"
-                )
-                self.del_param("weather_file")
-                download_weather_file = True
-        elif (self.has_param("latitude", skip_file=True)
-              or self.has_param("longitude", skip_file=True)):
-            download_weather_file = True
-        if download_weather_file:
-            self.sync_param(["latitude", "longitude"],
-                            dont_update=True, required=True)
-            self.weather_file = self.WEATHER_FILE_TYPE.fetch_data(
+                continue
+            if not sync_called:
+                self.sync_param(["latitude", "longitude"],
+                                dont_update=True, required=True)
+            self.del_param(param)
+            new_file = data_cls.fetch_data(
                 self.latitude, self.longitude,
                 self.start_time, self.end_time,
+                src=getattr(self, f"{category}_src"),
             )
+            setattr(self, param, new_file)
             logger.info(
-                f"Downloaded weather data: \"{self.weather_file}\"")
-        # TODO: Soil file?
+                f"Downloaded {category} data: \"{new_file}\"")
+        if self.sow_at_start and self.sow_date is None:
+            self.sow_date = self.start_time
+        if self.harvest_at_end and self.harvest_date is None:
+            self.harvest_date = self.end_time
         if self.sow_date is not None:
             self.actions.pop("sow", None)
         if self.harvest_date is not None:
             self.actions.pop("harvest", None)
         super().update_model_file()
+
+    @classmethod
+    def create_and_run(cls, timestep: Optional[int] = 0,
+                       plot: Optional[Any] = False,
+                       **kwargs: Any) -> str:
+        r"""Create and run a simulation using this simulator.
+
+        Args:
+            timestep: Time between interactive actions (in days).
+                0 for a non-interactive continuous simulation.
+            plot: If True or string, the simulation results will be
+                plot. If a string is provided, the plot will be saved
+                to the specified path. If a matplotlib axes object is
+                provided, the simulation results will be added to the
+                axes.
+            **kwargs: Additional keyword arguments are passed to the
+                class constructor.
+
+        Returns:
+            str: The path to the simulator output.
+
+        """
+        if kwargs.get("crop_name", None) == "all":
+            figure, axes = cls._setup_plot(plot)
+            kwargs.pop("crop_name")
+            out = {}
+            crops = cls.INPUT_FILE_TYPE.available_crops()
+            for k in crops:
+                out[k] = cls.create_and_run(timestep=timestep,
+                                            crop_name=k,
+                                            plot=axes,
+                                            **kwargs)
+            cls._finalize_plot(plot, figure, axes, legend=True)
+            return out
+        if kwargs.get("crop_variety", None) == "all":
+            figure, axes = cls._setup_plot(plot)
+            assert kwargs.get("crop_name", None)
+            kwargs.pop("crop_variety")
+            out = {}
+            cultivars = cls.INPUT_FILE_TYPE.available_cultivars(
+                kwargs["crop_name"])
+            for k in cultivars:
+                out[k] = cls.create_and_run(timestep=timestep,
+                                            crop_variety=k,
+                                            plot=axes,
+                                            **kwargs)
+            cls._finalize_plot(plot, figure, axes, legend=True)
+            return out
+        return super().create_and_run(timestep=timestep, plot=plot,
+                                      **kwargs)
 
     def calc_param(self, name: str, default: Optional[Any] = NoDefault,
                    **kwargs: Any) -> Any:
@@ -336,11 +443,6 @@ class CropModelEngine(BaseModelEngine):
     def location(self) -> str:
         r"""str: Description of the field location."""
         return self.model.location
-
-    @property
-    def field_area(self) -> float:
-        r"""float: Field area"""
-        return self.model.field_area
 
 
 class CropModelLLMPromptGenerator(BaseModelLLMPromptGenerator):

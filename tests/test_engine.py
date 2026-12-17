@@ -3,11 +3,13 @@ import numpy as np
 import datetime
 import logging
 import contextlib
+import itertools
 import pytest
 from simulatr import logger, get_simulator_class
 from simulatr.base import (
     InvalidActionError, RecoverableError,
     RecoverableModelEngineError,
+    ModelSchedule,
 )
 if platform.system() == 'Windows':
     logging.basicConfig(level=logging.DEBUG)
@@ -94,6 +96,14 @@ class TestModelEngine(TestBase):
     _name = None
     _class_type = "engine"
 
+    @pytest.fixture(scope="class", autouse=True)
+    @classmethod
+    def using_test_data(cls, data_dir, alternate_data_dir):
+        with alternate_data_dir(data_dir,
+                                skip_keys=["HUMERIS"],
+                                download_disabled=True):
+            yield
+
     @pytest.fixture(scope="class")
     @classmethod
     def new_instance(cls, simulator_cls, example_model,
@@ -132,6 +142,34 @@ class TestModelEngine(TestBase):
     def test_attributes(self, reusable_instance):
         r"""Test instance attributes."""
         print(reusable_instance.output_vars)
+
+    @pytest.fixture(scope="class")
+    @classmethod
+    def reusable_instance_all_actions(cls, simulator_cls, new_instance):
+        kws = {
+            "crop_name": "Wheat",
+            "weed_name": "oats",
+            "model_suffix": "-AllActions",
+            "actions": sorted(list(
+                simulator_cls.AVAILABLE_ACTION_MAP.keys())),
+        }
+        with new_instance(**kws) as instance:
+            yield instance
+
+    @pytest.fixture(params=[])
+    @classmethod
+    def action_param(cls, request):
+        return request.param
+
+    def test_actions(self, reusable_instance_all_actions, action_param):
+        r"""Test action values with parameters."""
+        start_time = reusable_instance_all_actions.start_time
+        end_time = reusable_instance_all_actions.end_time
+        if action_param[0] == "harvest":
+            reusable_instance_all_actions.fast_forward(
+                (end_time - start_time) / 2)
+        reusable_instance_all_actions.act(
+            action_param[0], **action_param[1])
 
     @pytest.mark.parametrize(
         "command,error,command_args", [
@@ -216,10 +254,7 @@ class TestModelEnv(TestBase):
                      action_instance_kwargs):
 
         @contextlib.contextmanager
-        def _new_instance(model_file=None, **kwargs):
-            if (("model_file" not in kwargs
-                 and "crop_name" not in kwargs)):
-                kwargs["model_file"] = example_model
+        def _new_instance(**kwargs):
             for k, v in action_instance_kwargs.items():
                 kwargs.setdefault(k, v)
             env = simulator_cls(**kwargs)
@@ -260,7 +295,7 @@ class TestModelEnv(TestBase):
         return _is_valid_action
 
     @pytest.fixture(params=[])
-    def action_id_base(request, continuous, simultaneous):
+    def action_id_base(self, request, continuous, simultaneous):
         return request.param
 
     @pytest.fixture
@@ -326,6 +361,18 @@ class TestModelEnv(TestBase):
             atol=0.1
         )
         assert prompt.parse_action_response("Invalid response") is None
+
+    def test_create_interactive_for_human(self, simulator_cls,
+                                          default_instance_kwargs):
+        env = simulator_cls.create_interactive_for_human(
+            **default_instance_kwargs
+        )
+        try:
+            obs, info = env.reset()
+            obs, reward, terminated, truncated, info = env.step((0, 0))
+        finally:
+            env.close()
+            env.model.cleanup(remove_output=True)
 
 
 ##########################################################
@@ -460,6 +507,55 @@ class TestApsimXEngine(TestModelEngine):
         running_instance.rewind()
         assert running_instance.current_time == start_time
 
+    @pytest.fixture(params=[
+        pytest.param(("sow", {
+            "crop_name": "Wheat",
+            "crop_variety": "Hartog",
+            "population": 10.0,
+            "sowingDepth": 10.0,
+            "rowSpacing": 500.0,
+        }), id="sow"),
+        pytest.param(("tillage", {
+            "type": "disc",
+        }), id="tillage"),
+        pytest.param(("fertilize", {
+            "type": "UreaN",
+            "amount": 10.0,
+        }), id="fertilize"),
+        pytest.param(("nitrogen", {
+            "type": "NO3N",
+            "amount": 10.0,
+        }), id="nitrogen"),
+        pytest.param(("calcium", {
+            "type": "CalciteFine",
+            "amount": 10.0,
+        }), id="calcium"),
+        pytest.param(("phosphorus", {
+            "type": "BandedP",
+            "amount": 10.0,
+        }), id="phosphorus"),
+        pytest.param(("irrigate", {
+            "amount": 10.0,
+        }), id="irrigate"),
+    ] + [
+        pytest.param(("weed", {
+            "target_name": target_name,
+            "kill_fraction": 0.5,
+            "method_name": method_name,
+        }), id=f"weed-{target_name}-{method_name.replace(' ', '-')}")
+        for target_name, method_name in itertools.product(
+                ["plants", "seeds", "leaves"],
+                ["manual weeding", "herbicide", "chop-and-drop"]
+        )
+    ] + [
+        pytest.param(("harvest", {
+            "crop_name": "Wheat",
+        }), id="harvest"),
+    ])
+    @classmethod
+    def action_param(cls, request):
+        return request.param
+
     def test_action_param(self, new_instance):
         r"""Test actions with parameters."""
         with new_instance(
@@ -477,15 +573,100 @@ class TestApsimXEngine(TestModelEngine):
                 datetime.datetime(year=1981, month=5, day=23))
             instance.act("harvest")
 
+    def test_weed(self, new_instance):
+        r"""Test impact of weeding."""
+        with new_instance(crop_name="Wheat",
+                          weed_name="Oats",
+                          actions=["weed"]) as instance:
+            from collections import OrderedDict
+            values = OrderedDict()
+            # Without weeding
+            instance.fast_forward()
+            values["NONE"] = instance.get("[Wheat].Grain.Total.Wt")
+            # 50% weeding
+            instance.rewind(datetime.timedelta(days=100))
+            instance.act("weed", 0.5)
+            instance.fast_forward()
+            values["HALF"] = instance.get("[Wheat].Grain.Total.Wt")
+            # 100% weeding
+            instance.rewind(datetime.timedelta(days=120))
+            instance.fast_forward(datetime.timedelta(days=20))
+            instance.act("weed", 1.0)
+            instance.fast_forward()
+            values["FULL"] = instance.get("[Wheat].Grain.Total.Wt")
+            # # 100% weeding every 20 days
+            # instance.rewind(datetime.timedelta(days=120))
+            # instance.fast_forward(datetime.timedelta(days=20))
+            # while instance.is_running and not instance.is_complete:
+            #     instance.act("weed", 1.0)
+            #     instance.fast_forward(datetime.timedelta(days=20))
+            # values["MULT"] = instance.get("[Wheat].Grain.Total.Wt")
+            # # With all weeds removed at outset
+            # instance.rewind()
+            # instance.act("weed", kill_fraction=1.0)
+            # instance.act("weed", kill_fraction=1.0, target_name="seeds")
+            # instance.fast_forward()
+            # values["NULL"] = instance.get("[Wheat].Grain.Total.Wt")
+            # import pprint
+            # pprint.pprint(values)
+            kprev = None
+            vprev = None
+            for k, v in values.items():
+                if kprev is not None:
+                    assert v > vprev
+                kprev = k
+                vprev = v
+
+    def test_operation_schedule(self, new_instance,
+                                default_instance_kwargs):
+        start_time = default_instance_kwargs["start_time"]
+        operation_schedule = ModelSchedule(
+            records={
+                start_time: [
+                    {"action": "nitrogen", "amount": 160.0,
+                     "type": "UreaN"},
+                ],
+                (start_time + datetime.timedelta(days=10)): [
+                    ("act", ("irrigate", 10.0, ), {}),
+                ],
+                (start_time + datetime.timedelta(days=20)): [
+                    ("set",
+                     ("[Grain].MaximumPotentialGrainSize.FixedValue",
+                      0.043, ),
+                     {}),
+                ],
+            }
+        )
+        # TODO: Output to file and run with operation_schedule_file?
+        with new_instance(
+                operation_schedule=operation_schedule,
+        ) as instance:
+            instance.fast_forward()
+            for k, v in instance.operation_schedule.items_records():
+                assert v.complete
+
 
 @add_simulator_test("apsimx")
 class TestApsimXEnv(TestModelEnv):
     r"""Test use of ApsimXEnv for exclusive, discrete actions."""
 
+    # These are the options shown in the documentation in docs/usage.rst
+    # @pytest.fixture(scope="class", params=[
+    #     dict(crop_name="Wheat", intervention_interval=14),
+    #     dict(crop_name="Wheat",
+    #          revenue_var={"name": "[CROP].Grain.Total.Wt", "cost": 0.5}),
+    #     dict(crop_name="Wheat", num_levels=0, exclusive=False),
+    # ])
+    # @classmethod
+    # def default_instance_kwargs(cls, request):
+    #     return request.param
+
     @pytest.fixture(scope="class")
     @classmethod
-    def default_instance_kwargs(cls):
+    def default_instance_kwargs(cls, example_model):
         return {
+            # "crop_name": "Wheat",
+            "model_file": example_model,
             "start_time": datetime.datetime(year=1981, month=1, day=1),
             "end_time": datetime.datetime(year=1981, month=12, day=31),
         }

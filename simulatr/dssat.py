@@ -1,8 +1,13 @@
+import os
+import glob
+import importlib
+import tempfile
 import numpy as np
 from typing import (
     Optional, Any, List, ClassVar,
     Mapping
 )
+from simulatr import logger
 from simulatr.utils import readonly_cached_property
 from simulatr.data import (
     BaseWeatherFile, BaseSoilFile,
@@ -10,6 +15,66 @@ from simulatr.data import (
     SoilMatFile,
     ISRICSoilGridsFile,
 )
+
+
+def _clean_dssat_thread():
+    r"""Remove dangling symlinks in the temporary DSSAT directories.
+
+    :mod:`DSSATTools.run` creates a directory of symlinks to its data
+    files under the system temp directory (e.g. ``<tmp>/DSSAT048``) at
+    import time. It removes existing links with ``os.path.exists``,
+    which returns ``False`` for dangling symlinks (those pointing at a
+    path that no longer exists, e.g. after the Python site-packages
+    directory changes). The stale link then blocks the recreation with
+    :func:`os.symlink`, raising ``FileExistsError``.
+
+    This function removes any such dangling symlinks from the ``DSSAT*``
+    directories under the system temp directory so that DSSATTools can
+    recreate them on its next import.
+
+    Returns:
+        list: Paths of dangling symlinks that were removed.
+    """
+    out = []
+    tmp = tempfile.gettempdir()
+    for entry in glob.glob(os.path.join(tmp, "DSSAT*")):
+        if not os.path.isdir(entry) or os.path.islink(entry):
+            continue
+        for name in sorted(os.listdir(entry)):
+            link = os.path.join(entry, name)
+            if os.path.islink(link) and not os.path.exists(link):
+                os.remove(link)
+                out.append(link)
+        logger.debug(f"Cleaned stale DSSAT symlinks in {entry}")
+    return out
+
+
+_dssattools_cleaned = False
+
+
+def _import_dssattools(module_name: str):
+    r"""Import a DSSATTools submodule, cleaning stale temp state first.
+
+    Args:
+        module_name: Name of the DSSATTools submodule to import
+            (e.g. ``"DSSATTools.weather"``).
+
+    Returns:
+        object: The imported submodule.
+    """
+    global _dssattools_cleaned
+    if not _dssattools_cleaned:
+        _clean_dssat_thread()
+        _dssattools_cleaned = True
+    return importlib.import_module(module_name)
+
+
+# DSSATTools is imported directly by other modules too (e.g. the
+# ``tools_installed`` check in ``simulatr.data``), so clean the stale
+# DSSAT temp state as soon as this module is imported, before any of
+# those direct imports can run. Importing ``simulatr`` always imports
+# ``simulatr.dssat`` via ``simulatr/__init__``.
+_clean_dssat_thread()
 
 
 class DSSATFileMixin:
@@ -69,7 +134,8 @@ class DSSATFileMixin:
 
     @classmethod
     def tool2contents(cls, x):
-        from DSSATTools.base.partypes import DescriptionType
+        DescriptionType = _import_dssattools(
+            "DSSATTools.base.partypes").DescriptionType
         df = x.to_dataframe()
         for k in df.columns:
             if k in cls._skipped:
@@ -238,8 +304,7 @@ class DSSATWeatherFile(DSSATFileMixin, BaseWeatherFile):
     @classmethod
     def get_DSSATTools_type(cls) -> type:
         r"""Get the tool class."""
-        from DSSATTools.weather import WeatherStation
-        return WeatherStation
+        return _import_dssattools("DSSATTools.weather").WeatherStation
 
     @readonly_cached_property
     def _internal_parameters(self) -> list:
@@ -277,7 +342,8 @@ class DSSATWeatherFile(DSSATFileMixin, BaseWeatherFile):
             object: File contents.
 
         """
-        from DSSATTools.weather import WeatherStation
+        WeatherStation = _import_dssattools(
+            "DSSATTools.weather").WeatherStation
         wst = WeatherStation.from_files([fname])
         return cls.tool2contents(wst)
 
@@ -438,8 +504,7 @@ class DSSATSoilFile(DSSATFileMixin, BaseSoilFile):
     @classmethod
     def get_DSSATTools_type(cls) -> type:
         r"""Get the tool class."""
-        from DSSATTools.soil import SoilProfile
-        return SoilProfile
+        return _import_dssattools("DSSATTools.soil").SoilProfile
 
     @readonly_cached_property
     def _internal_parameters(self) -> list:
@@ -528,7 +593,7 @@ class DSSATSoilFile(DSSATFileMixin, BaseSoilFile):
             object: File contents.
 
         """
-        from DSSATTools.soil import SoilProfile
+        SoilProfile = _import_dssattools("DSSATTools.soil").SoilProfile
         if profile is None:
             first = True
             with open(fname, 'r') as fd:

@@ -11,8 +11,6 @@ import sys
 from datetime import date
 from importlib.metadata import version as _version
 
-sys.path.insert(0, os.path.abspath(".."))
-
 project = "simulatr"
 author = "Meagan Lang"
 copyright = f"{date.today().year}, {author}"

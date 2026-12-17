@@ -16,12 +16,14 @@ jobs:
     name: Build the Docs
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: prefix-dev/setup-pixi@v0.10.0
+      - uses: actions/checkout@v7
         with:
-          environments: dev
+          fetch-tags: true
+      - uses: prefix-dev/setup-pixi@v0.11.2
+        with:
+          environments: docs
       - name: Build docs
-        run: pixi run -e dev docs
+        run: pixi run -e docs docs
       - name: Upload static files as artifact
         id: deployment
         uses: actions/upload-pages-artifact@v5

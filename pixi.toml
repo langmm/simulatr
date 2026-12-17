@@ -29,35 +29,75 @@ yggdrasil-python-rapidjson = "*"
 [pypi-dependencies]
 simulatr = { path = ".", editable = true }
 
+[feature.test.dependencies]
+pytest = "*"
+pytest-cov = "*"
+
+[feature.docs.dependencies]
+myst-parser = "*"
+numpydoc = "*"
+sphinx = "*"
+sphinx-book-theme = "*"
+sphinx-copybutton = "*"
+
 [feature.dev.dependencies]
 conda-index = "*"
 flake8 = "*"
 gh = "*"
 git = "*"
-git-changelog = "*"
 git-cliff = "*"
-myst-parser = "*"
-numpydoc = "*"
-pytest = "*"
-pytest-cov = "*"
 python-build = "*"
-sphinx = "*"
-sphinx-book-theme = "*"
-sphinx-copybutton = "*"
-tox = "*"
+setuptools = ">=61.0"
+setuptools_scm = "*"
+# tox = "*"
+
+[feature.test.tasks]
+test = {
+  cmd = "pytest",
+  description = "Run the test suite"
+}
+
+[feature.docs.tasks]
+docs = {
+  cmd = "sphinx-build docs docs/_build",
+  description = "Build the documentation",
+}
+doctest = {
+  cmd = "sphinx-build -b doctest docs docs/_build/doctest",
+  description = "Run the documentation doctests",
+}
 
 [feature.dev.tasks]
-test = { cmd = "pytest", description = "Run the test suite" }
-lint = { cmd = "flake8 simulatr tests", description = "Lint the codebase" }
-docs = { cmd = "sphinx-build docs docs/_build", description = "Build the documentation", env = { PYTHONNOUSERSITE = "1" } }
-doctest = { cmd = "sphinx-build -b doctest docs docs/_build/doctest", description = "Run documentation doctests", env = { PYTHONNOUSERSITE = "1" } }
+lint = {
+  cmd = "flake8 simulatr tests",
+  description = "Lint the codebase"
+}
 changelog = {
     cmd = "git-cliff --unreleased --bump --prepend",
     description = "Update the change log",
 }
 build-conda = {
-    cmd = "pixi publish --path recipe --target-dir build",
+    cmd = "pixi publish --path recipe --target-dir build_conda",
     description = "Build the conda package with pixi publish"
+}
+refresh-borrowed = {
+    description = "Copy the update_version.py script from yggdrasil_rapidjson",
+    cmd = """
+    mkdir -p githooks
+    cp ../yggdrasil_rapidjson/githooks/* ./githooks/
+    cp ../yggdrasil_rapidjson/scripts/update_version.py ./utils
+    sed -i.bak 's/1.2.3.4/1.2.3/g' ./utils/update_version.py
+    """,
+}
+setup-hooks = {
+    description = "Enable the tracked git hooks in githooks/",
+    cmd = "git config core.hooksPath githooks",
+    depends-on = ["refresh-borrowed"],
+}
+update-version = {
+    description = "Update the version",
+    cmd = "python utils/update_version.py",
+    depends-on = ["refresh-borrowed"],
 }
 build-docker-server = {
     cmd = "docker build -f utils/Dockerfile.server --build-arg SIMULATOR={{ simulator }} -t {{ simulator }} .",
@@ -73,27 +113,6 @@ run-docker-server = {
       { arg = "port", default = "5000"},
     ],
     description = "Run a docker container launching a simulator server",
-}
-setup-hooks = {
-    description = "Enable the tracked git hooks in githooks/",
-    cmd = "git config core.hooksPath githooks",
-}
-refresh-scripts = {
-    description = "Copy the update_version.py script from yggdrasil_rapidjson",
-    cmd = """
-    cp ../yggdrasil_rapidjson/scripts/update_version.py ./utils
-    sed -i.bak 's/1.2.3.4/1.2.3/g' ./utils/update_version.py
-    """,
-}
-update-version = {
-    description = "Update the version",
-    cmd = "python utils/update_version.py",
-    depends-on = ["refresh-scripts"],
-}
-make-release = {
-    description = "Create a release tag, bumping the version in various locations",
-    cmd  = "python utils/update_version.py --changelog --commit --tag=push --release",
-    depends-on = ["refresh-scripts"],
 }
 
 [feature.apsimx.dependencies]
@@ -119,15 +138,27 @@ python = "3.12.*"
 
 [feature.py313.dependencies]
 python = "3.13.*"
+sphinx = ">=8.2.3"
 
 [feature.py314.dependencies]
 python = "3.14.*"
+sphinx = ">=8.2.3"
+
+# This is the python version used by the non-specific environments
+# There is an issue with sphinx in Python 3.13 where the virtual env
+#   version is not found at build time
+[feature.pydef.dependencies]
+python = "3.14.*"
+sphinx = ">=8.2.3"
 
 [environments]
-py311 = ["dev", "py311", "apsimx"]
-py312 = ["dev", "py312", "apsimx"]
-py313 = ["dev", "py313", "apsimx"]
-py314 = ["dev", "py314", "apsimx"]
-default = ["dev", "py313", "apsimx", "dssat"]
-dev = ["dev", "py311", "apsimx", "dssat"]
-prod = ["py313", "apsimx"]
+default = ["pydef", "test", "docs", "dev", "apsimx", "dssat"]
+prod = ["pydef", "apsimx", "dssat"]
+test = ["pydef", "test"]
+docs = ["pydef", "docs"]
+# docs required so that doctests can be run in env
+#   w/ simulators already installed
+py311 = ["py311", "test", "apsimx", "dssat", "docs"]
+py312 = ["py312", "test", "apsimx", "dssat", "docs"]
+py313 = ["py313", "test", "apsimx", "dssat", "docs"]
+py314 = ["py314", "test", "apsimx", "dssat", "docs"]

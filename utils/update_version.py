@@ -16,36 +16,48 @@ import subprocess
 import sys
 import warnings
 import tempfile
+import contextlib
 from pathlib import Path
 
 # Control variables for the package
 CMAKE_VERSION_VARIABLE = "DEFAULT_YGGDRASIL_RAPIDJSON_VERSION"
 EXAMPLE_VERSION = "1.2.3"
+EXCLUDE_FROM_DIFF = [
+    "thirdparty/gtest",
+]
 
 # Regexes capture the version assignment so surrounding formatting is kept.
 PATTERNS = {
     "pixi.toml": (
-        r'(?m)^(version\s*=\s*)"[^"]+"',
+        r'(?m)^(version\s*=\s*)"([^"]+)"',
         r'\g<1>"{version}"'
     ),
     "pyproject.toml": (
-      r'(?m)^(version\s*=\s*)"[^"]+"',
+      r'(?m)^(version\s*=\s*)"([^"]+)"',
       r'\g<1>"{version}"'
     ),
     "CMakeLists.txt": (
-        r'(?m)(\s*' + CMAKE_VERSION_VARIABLE + r'\s*)"[^"]+"',
+        r'(?m)(\s*' + CMAKE_VERSION_VARIABLE + r'\s*)"([^"]+)"',
         r'\g<1>"{version}"'
     ),
     "conda.recipe/recipe.yaml": (
-        r'(?m)^(\s*version\s*:\s*)"[^"]+"',
+        r'(?m)^(\s*version\s*:\s*)"([^"]+)"',
+        r'\g<1>"{version}"',
+    ),
+    "docs/conf.py": (
+        r'(?m)^(\s*release\s*=\s*)"([^"]+)"',
         r'\g<1>"{version}"',
     ),
 }
 OPTIONAL_PATTERNS = [
-    "pyproject.toml", "CMakeLists.txt",
+    "pyproject.toml",
+    "CMakeLists.txt",
+    "docs/conf.py",
 ]
 ALTERNATE_LOCATIONS = {
     "conda.recipe/recipe.yaml": "recipe/recipe.yaml",
+    "CHANGELOG.md": "CHANGES.rst",
+    "docs/conf.py": "docs/source/conf.py",
 }
 
 NPARTS_VERSION = len(EXAMPLE_VERSION.split("."))
@@ -68,9 +80,9 @@ for CHANGELOG_BASE in CHANGELOG_NAMES:
     if (Path(__file__).resolve().parents[1] / CHANGELOG_BASE).exists():
         break
 if CHANGELOG_BASE.endswith(".md"):
-    CHANGELOG_VERSION_PREFIX = r"^(?P<indent>\s*)\#+\s+v?"
+    CHANGELOG_VERSION_PREFIX = r"^(?P<indent> *)\#+\s+\[?v?"
 else:
-    CHANGELOG_VERSION_PREFIX = r"^(?P<indent>\s*)v?"
+    CHANGELOG_VERSION_PREFIX = r"^(?P<indent> *)\[?v?"
 CHANGELOG_VERSION_HEADING = re.compile(
     CHANGELOG_VERSION_PREFIX
     + r"(?P<version>" + r"\.".join(NPARTS_VERSION * [r"\d+"]) + ")"
@@ -100,6 +112,8 @@ def next_version(base: tuple, part: str = "patch") -> str:
         base_next[-3] += 1
         base_next[-1] = 0
         base_next[-2] = 0
+    elif part == "none":
+        pass
     else:
         raise ValueError(part)
     return ".".join(str(x) for x in base_next)
@@ -109,6 +123,7 @@ def run_and_check(cmd: list, dry_run: bool = False,
                   ask_user: bool | str = False,
                   root: str | None = None,
                   quiet: bool = False,
+                  debug: bool = False,
                   **kwargs) -> bool | str:
     r"""Run a subprocess with checks and logging."""
     kwargs.setdefault("check", False)
@@ -138,6 +153,9 @@ def run_and_check(cmd: list, dry_run: bool = False,
             print(f"update-version: error: cannot run {cmd[0]}: {exc}",
                   file=sys.stderr)
         return False
+    if debug:
+        import pdb
+        pdb.set_trace()
     if result.returncode != 0:
         if not quiet:
             print(
@@ -218,15 +236,118 @@ def version_from_git(root: Path) -> tuple[tuple, str] | None:
     return None
 
 
-def version_from_pixi(root: Path) -> tuple[tuple[int, int, int, int], str]:
-    match = PIXI_VERSION.search((root / "pixi.toml").read_text())
+def path_to_file(root: Path, relative: str):
+    path = root / relative
+    if relative in ALTERNATE_LOCATIONS and not path.is_file():
+        alt_path = root / ALTERNATE_LOCATIONS[relative]
+        if alt_path.is_file():
+            return alt_path
+    return path
+
+
+def version_pattern_for_file(root: Path, relative: str,
+                             path: Path | None = None) -> tuple[str, str]:
+    if path is None:
+        path = path_to_file(root, relative)
+    pattern = PATTERNS.get(relative, None)
+    if pattern is None:
+        print(f"update-version: error: no version "
+              f"pattern defined for {relative}",
+              file=sys.stderr)
+        return False
+    if not path.is_file():
+        if relative in OPTIONAL_PATTERNS:
+            print(f"update-version: missing optional "
+                  f"file {relative}")
+            return True
+        else:
+            print(f"update-version: error: missing file "
+                  f"{relative}",
+                  file=sys.stderr)
+            return False
+    return pattern
+
+
+def version_match_from_file(root: Path, relative: str,
+                            path: Path | None = None):
+    if path is None:
+        path = path_to_file(root, relative)
+    pattern = version_pattern_for_file(root, relative, path=path)
+    if isinstance(pattern, bool):
+        return pattern
+    regex, replacement = pattern
+    match = re.compile(regex).search(path.read_text())
     if match is None:
-        raise ValueError("update-version: no version found in "
-                         "pixi.toml")
-    base = parse_base(match.group(1))
+        if relative in OPTIONAL_PATTERNS:
+            print(f"update-version: missing version in "
+                  f"optional file {relative}")
+            return True
+        else:
+            print(f"update-version: error: version not found in "
+                  f"{relative}", file=sys.stderr)
+            return False
+    return match
+
+
+def version_from_file(root: Path, relative: str,
+                      path: Path | None = None) -> tuple:
+    if path is None:
+        path = path_to_file(root, relative)
+    match = version_match_from_file(root, relative, path=path)
+    if isinstance(match, bool):
+        return match
+    base = parse_base(match.group(2))
     if base is None:
-        raise ValueError(f"update-version: invalid version in "
-                         f"pixi.toml: {match.group(1)}")
+        print(f"update-version: error: invalid version in "
+              f"{relative}: {match.group(2)}")
+        return False
+    return base
+
+
+def replace_version_in_file(root: Path, relative: str, version: str,
+                            path: Path | None = None) -> bool | str:
+    # TODO: Special handling of changelog
+    if path is None:
+        path = path_to_file(root, relative)
+    pattern = version_pattern_for_file(root, relative, path=path)
+    if isinstance(pattern, bool):
+        return pattern
+    regex, replacement = pattern
+    text = path.read_text()
+    updated, count = re.subn(
+        regex, replacement.format(version=version), text, count=1
+    )
+    if count != 1:
+        if relative in OPTIONAL_PATTERNS:
+            print(f"update-version: missing version in "
+                  f"optional file {relative}")
+            return True
+        else:
+            print(f"update-version: error: version not found in "
+                  f"{relative}", file=sys.stderr)
+            return False
+    if updated == text:
+        print(f"update-version: unchanged {relative}")
+        return True
+    base = parse_base(version)
+    prev_version = re.compile(regex).search(text).group(2)
+    prev_base = parse_base(prev_version)
+    if base < prev_base:
+        print(f"update-version: error: new version ({version}) "
+              f"is lower that previous version ({prev_version}) "
+              f"in {relative}", file=sys.stderr)
+        return False
+    path.write_text(updated)
+    print(f"update-version: updated {relative}: "
+          f"{prev_version} -> {version}")
+    return str(path.relative_to(root))
+
+
+def version_from_pixi(root: Path) -> tuple[tuple, str]:
+    base = version_from_file(root, "pixi.toml")
+    if isinstance(base, bool):
+        raise ValueError("update-version: failed to get version from "
+                         "pixi.toml")
     return base, "version in pixi.toml"
 
 
@@ -271,7 +392,7 @@ def remove_changelog_version(contents: str, version: str,
             # keep one blank line before EOF-trimmed content
             pass
 
-    return contents[:start] + contents[end:], True
+    return contents[:start] + contents[end:], contents[start:end]
 
 
 def update_changelog(root: Path, version: str,
@@ -299,15 +420,24 @@ def update_changelog(root: Path, version: str,
     )
 
 
-def release_notes(root: Path, version: str) -> bool:
-    r"""Create release notes via git-cliff."""
+def release_notes(root: Path, version: str) -> str:
+    r"""Create release notes by checking CHANGELOG for selected version
+    and then falling back to git-cliff."""
+    path = root / CHANGELOG_BASE
+    out = None
+    if path.exists():
+        contents = path.read_text()
+        _, existing = remove_changelog_version(contents, version)
+        if existing:
+            out = existing
     new_tag = f"v{version}"
-    out = run_and_check(
-        ["git-cliff", "--unreleased", "--tag", new_tag,
-         "--strip", "all"],
-        cwd=root,
-        capture_output=True,
-    )
+    if not out:
+        out = run_and_check(
+            ["git-cliff", "--unreleased", "--tag", new_tag,
+             "--strip", "all"],
+            cwd=root,
+            capture_output=True,
+        )
     if out:
         match = find_changelog_version(out, version=version)
         assert match is not None
@@ -345,51 +475,43 @@ def commit_changes(root: Path, version: str, files: list[str],
     return True
 
 
-def create_tag(root: Path, version: str, push: bool = False) -> bool:
+def create_tag(root: Path, version: str, push: bool = False,
+               tag_summary: str | None = None) -> bool:
     r"""Tag the release."""
     new_tag = f"v{version}"
     expected = default_branch(root)
-    branch = current_branch(root)
-    if expected is None:
-        print(
-            "update-version: error: cannot determine the default "
-            "branch; ensure the 'origin' remote is configured",
-            file=sys.stderr,
-        )
-        return False
-    if branch is None:
-        print(
-            "update-version: error: cannot determine the current branch",
-            file=sys.stderr,
-        )
-        return False
-    if branch != expected:
-        print(
-            f"update-version: error: releases must be created from the "
-            f"'{expected}' branch (currently on '{branch}')",
-            file=sys.stderr,
-        )
-        return False
     # Check that tag dosn't exist
     existing_tags = git_tags(root)
     if existing_tags is None:
         return False
     if new_tag in existing_tags:
-        print(f"update-version: error: tag {new_tag} already exists")
+        print(f"update-version: error: tag {new_tag} already "
+              f"exists")
         return False
-    # Generate release notes using git-cliff
-    notes = release_notes(root, version)
-    if not notes:
+    if not tag_summary:
+        try:
+            tag_summary = input(f"Summary of tag {tag_summary}: ")
+        except (EOFError, KeyboardInterrupt):
+            tag_summary = ""
+    tag_summary = tag_summary.strip()
+    if not tag_summary:
+        print("update-version: no tag summary provided by user")
         return False
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".txt") as tmp:
-        tmp.write(notes)
-        tmp.flush()
-        if not run_and_check(
-                ["git", "tag", "-a", new_tag, "--cleanup=verbatim",
-                 "-F", tmp.name],
-                cwd=root,
-                ask_user=f"Create tag {new_tag}?"):
+    with branch_changed(root, expected, pull=True):
+        notes = release_notes(root, version)
+        if not notes:
             return False
+        notes = tag_summary + '\n\n' + notes
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".txt") as tmp:
+            tmp.write(notes)
+            tmp.flush()
+            print(notes)
+            if not run_and_check(
+                    ["git", "tag", "-a", new_tag, "--cleanup=verbatim",
+                     "-F", tmp.name],
+                    cwd=root,
+                    ask_user=f"Create tag {new_tag}?"):
+                return False
     print(f"update-version: created tag for {new_tag}")
     if push:
         if not run_and_check(["git", "push", "origin", new_tag],
@@ -414,7 +536,7 @@ def create_release(root: Path, version: str) -> bool:
         )
         if existing_tags_local and new_tag in existing_tags_local:
             msg += ", but it does exist locally. Push the tag"
-        print(msg)
+        print(msg, file=sys.stderr)
         return False
     if not run_and_check(
             ["gh", "release", "create", new_tag,
@@ -426,20 +548,27 @@ def create_release(root: Path, version: str) -> bool:
     return True
 
 
-def has_uncommitted_changes(root: Path, relative: str) -> bool:
+def has_uncommitted_changes(root: Path, relative: str | None = None) -> bool:
     """Return True if the file has staged or unstaged uncommitted changes."""
+    args_path = []
+    if relative is not None:
+        args_path = ["--", relative]
+    elif EXCLUDE_FROM_DIFF:
+        exclude = [
+            x for x in EXCLUDE_FROM_DIFF
+            if (root / x).exists()
+        ]
+        if exclude:
+            args_path = ["--", "."] + [f"':!{x}'" for x in exclude]
     for args in (
-        ["git", "diff", "--quiet", "--", relative],
-        ["git", "diff", "--cached", "--quiet", "--", relative],
+        ["git", "diff", "--quiet", "--exit-code",
+         "--ignore-submodules=all"],
+        ["git", "diff", "--cached", "--quiet", "--exit-code",
+         "--ignore-submodules=all"],
     ):
-        if not run_and_check(args, cwd=root, quiet=True):
+        if not run_and_check(args + args_path, cwd=root, quiet=True):
             return True
     return False
-
-
-def has_changes(root: Path, relative: str) -> bool:
-    """Return True if the file has uncommitted changes in the working tree."""
-    return has_uncommitted_changes(root, relative)
 
 
 def default_branch(root: Path) -> str | None:
@@ -464,7 +593,9 @@ def default_branch(root: Path) -> str | None:
             line = line.strip()
             if line.lower().startswith("head branch:"):
                 return line.split(":", 1)[1].strip()
-    return None
+    raise RuntimeError(
+        "update-version: error: cannot determine the default "
+        "branch; ensure the 'origin' remote is configured")
 
 
 def current_branch(root: Path) -> str | None:
@@ -476,7 +607,65 @@ def current_branch(root: Path) -> str | None:
     )
     if out:
         return out.strip()
-    return None
+    raise RuntimeError(
+        "update-version: error: cannot determine the current "
+        "branch")
+
+
+@contextlib.contextmanager
+def changes_stashed(root: Path):
+    branch = current_branch(root)
+    stash = has_uncommitted_changes(root)
+    if stash and not run_and_check(["git", "stash"], cwd=root):
+        raise RuntimeError(f"Failed to stash changes on {branch}")
+    try:
+        yield
+    finally:
+        current = current_branch(root)
+        if current != branch:
+            raise RuntimeError(f"Failed to restore stashed "
+                               f"changes on {branch} because the "
+                               f"current branch is {current}")
+        if stash and not run_and_check(["git", "stash", "pop"],
+                                       cwd=root):
+            raise RuntimeError(f"Failed to restore stashed "
+                               f"changes on {branch}")
+
+
+@contextlib.contextmanager
+def branch_changed(root: Path, target: str, pull: bool = False):
+    branch = current_branch(root)
+    with changes_stashed(root):
+        if ((branch != target
+             and not run_and_check(["git", "checkout", target],
+                                   cwd=root))):
+            raise RuntimeError(f"Failed to checkout {target}")
+        try:
+            if pull and not run_and_check(["git", "pull",
+                                           "origin", target],
+                                          cwd=root):
+                raise RuntimeError(f"Failed to pull changes to "
+                                   f"{target}")
+            yield
+        finally:
+            if ((branch != target
+                 and not run_and_check(["git", "checkout", branch],
+                                       cwd=root))):
+                raise RuntimeError(f"Failed to checkout {branch}")
+
+
+def refresh_branch_post_pr(root: Path) -> bool:
+    r"""Pull changes from PR."""
+    default = default_branch(root)
+    branch = current_branch(root)
+    with changes_stashed(root):
+        with branch_changed(root, default, pull=True):
+            pass
+        if ((branch != default
+             and not run_and_check(["git", "merge", default],
+                                   cwd=root))):
+            return False
+    return True
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -511,9 +700,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="Tag the release (pass push if the tag should be pushed)",
     )
     parser.add_argument(
+        "--tag-summary", type=str,
+        help="Summary message to attached to the tag.",
+    )
+    parser.add_argument(
         "--release",
         action="store_true",
         help="Create a release on GitHub",
+    )
+    parser.add_argument(
+        "--refresh-post-pr",
+        action="store_true",
+        help="Refresh the current branch following a PR",
     )
     return parser
 
@@ -523,6 +721,10 @@ def main() -> int:
     args = parser.parse_args()
 
     root = Path(__file__).resolve().parents[1]
+
+    if args.refresh_post_pr:
+        if not refresh_branch_post_pr(root):
+            return 1
 
     if args.commit:
         tracked = list(PATTERNS.keys())
@@ -539,7 +741,7 @@ def main() -> int:
             return 1
 
     inc_version_part = "patch"
-    if args.version in ["major", "minor", "patch"]:
+    if args.version in ["major", "minor", "patch", "none"]:
         inc_version_part = args.version
         args.version = None
     if args.version is not None:
@@ -562,50 +764,13 @@ def main() -> int:
 
     failed = False
     files_changed = []
-    for relative, pattern in PATTERNS.items():
-        if pattern is None:
-            print(f"update-version: error: no version "
-                  f"pattern defined for {relative}",
-                  file=sys.stderr)
-            failed = True
-            continue
-
-        path = root / relative
-        if relative in ALTERNATE_LOCATIONS and not path.is_file():
-            relative = ALTERNATE_LOCATIONS[relative]
-            path = root / relative
-        if not path.is_file():
-            if relative in OPTIONAL_PATTERNS:
-                print(f"update-version: missing optional "
-                      f"file {relative}")
-            else:
-                print(f"update-version: error: missing file "
-                      f"{relative}",
-                      file=sys.stderr)
+    for relative in PATTERNS.keys():
+        result = replace_version_in_file(root, relative, version)
+        if isinstance(result, bool):
+            if result is False:
                 failed = True
             continue
-
-        regex, replacement = pattern
-        text = path.read_text()
-        updated, count = re.subn(
-            regex, replacement.format(version=version), text, count=1
-        )
-        if count != 1:
-            if relative in OPTIONAL_PATTERNS:
-                print(f"update-version: missing version in "
-                      f"optional file {relative}")
-            else:
-                print(f"update-version: error: version not found in "
-                      f"{relative}", file=sys.stderr)
-                failed = True
-            continue
-        if updated != text:
-            path.write_text(updated)
-            print(f"update-version: updated {relative} -> {version}")
-            files_changed.append(relative)
-        else:
-            print(f"update-version: unchanged {relative}")
-
+        files_changed.append(result)
     if failed:
         return 1
 
@@ -619,7 +784,6 @@ def main() -> int:
         updated = (path.read_text() if path.exists() else "")
         if ((CHANGELOG_BASE not in commit_files
              and updated != previous)):
-            # and has_changes(root, CHANGELOG_BASE))):
             commit_files.append(CHANGELOG_BASE)
 
     if commit_files:
@@ -637,7 +801,8 @@ def main() -> int:
             print("update-version: version files already up to "
                   "date, nothing to commit.")
     if args.tag:
-        if not create_tag(root, version, push=(args.tag == "push")):
+        if not create_tag(root, version, push=(args.tag == "push"),
+                          tag_summary=args.tag_summary):
             return 1
     if args.release:
         if not create_release(root, version):

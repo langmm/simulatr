@@ -18,7 +18,7 @@ copyright = f"{date.today().year}, {author}"
 try:
     release = _version("simulatr")
 except Exception:
-    release = "0.0.1"
+    release = "0.2.1"
 version = ".".join(release.split(".")[:2])
 
 extensions = [

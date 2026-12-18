@@ -5,16 +5,15 @@ owner = "langmm"
 repo = "simulatr"
 
 [changelog]
-# Used by `--prepend` to remove the previous header.
 header = """
 # Change Log
 All notable changes to this project will be documented in this file.
 This project adheres to [Semantic Versioning](http://semver.org/).
 
-<!-- insertion marker -->
+<!-- git-cliff: end of header -->
 
 """
-header_marker = "<!-- insertion marker -->"
+header_marker = "<!-- git-cliff: end of header -->"
 # A Tera template to be rendered for each release in the changelog.
 # See https://keats.github.io/tera/#getting-started
 body = """
@@ -44,7 +43,7 @@ postprocessors = [
 # render body even when there are no releases to process
 # render_always = true
 # output file path
-# output = "test.md"
+# output = "CHANGELOG.md"
 
 [git]
 # Parse commits according to the conventional commits specification.

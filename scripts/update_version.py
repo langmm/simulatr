@@ -59,6 +59,7 @@ ALTERNATE_LOCATIONS = {
     "CHANGELOG.md": "CHANGES.rst",
     "docs/conf.py": "docs/source/conf.py",
 }
+PART_NAMES = ["major", "minor", "patch", "exten"]
 
 NPARTS_VERSION = len(EXAMPLE_VERSION.split("."))
 SEMVER = re.compile(
@@ -94,26 +95,25 @@ PIXI_VERSION = re.compile(r'(?m)^version\s*=\s*"([^"]+)"')
 
 
 def parse_base(value: str) -> tuple | None:
-    """Return (major, minor, patch), ignoring an optional v prefix/suffix."""
+    """Return (major, minor, patch, exten), ignoring an optional
+    v prefix/suffix."""
     match = BASE_VERSION.fullmatch(value.strip())
     if match is None:
         return None
     return tuple(int(part) for part in match.groups())
 
 
-def next_version(base: tuple, part: str = "patch") -> str:
+def next_version(base: tuple, part: str | None = None) -> str:
     base_next = list(base)
-    if part == "patch":
-        base_next[-1] += 1
-    elif part == "minor":
-        base_next[-2] += 1
-        base_next[-1] = 0
-    elif part == "major":
-        base_next[-3] += 1
-        base_next[-1] = 0
-        base_next[-2] = 0
-    elif part == "none":
+    if part is None:
+        part = PART_NAMES[len(base) - 1]
+    if part == "none":
         pass
+    elif part in PART_NAMES:
+        idx = PART_NAMES.index(part)
+        base_next[idx] += 1
+        for i in range(idx + 1, len(base_next)):
+            base_next[i] = 0
     else:
         raise ValueError(part)
     return ".".join(str(x) for x in base_next)
@@ -314,8 +314,16 @@ def replace_version_in_file(root: Path, relative: str, version: str,
         return pattern
     regex, replacement = pattern
     text = path.read_text()
+    if "{version}" in replacement:
+        replacement_ver = replacement.format(version=version)
+    else:
+        base = parse_base(version)
+        replacement_ver = replacement
+        for k, v in zip(PART_NAMES, base):
+            if f"{{{k}}}" in replacement_ver:
+                replacement_ver = replacement_ver.format(**{k: v})
     updated, count = re.subn(
-        regex, replacement.format(version=version), text, count=1
+        regex, replacement_ver, text, count=1
     )
     if count != 1:
         if relative in OPTIONAL_PATTERNS:
@@ -740,8 +748,8 @@ def main() -> int:
             )
             return 1
 
-    inc_version_part = "patch"
-    if args.version in ["major", "minor", "patch", "none"]:
+    inc_version_part = None
+    if args.version in PART_NAMES + ["none"]:
         inc_version_part = args.version
         args.version = None
     if args.version is not None:

@@ -1,10 +1,20 @@
 [workspace]
 name = "simulatr"
-version = "0.2.0"
+version = "0.2.1"
 description = "Gym environment for reinforcement learning using process-based simulators like crop growth models"
-authors = ["Meagan Lang <langmm.astro@gmail.com>"]
-channels = ["conda-forge"]
-platforms = ["osx-64", "osx-arm64", "linux-64", "linux-aarch64", "win-64"]
+authors = [
+    "Meagan Lang <langmm.astro@gmail.com>",
+]
+channels = [
+    "conda-forge",
+]
+platforms = [
+    "osx-64",
+    "osx-arm64",
+    "linux-64",
+    "linux-aarch64",
+    "win-64",
+]
 
 [dependencies]
 python = ">=3.11,<3.15"
@@ -26,12 +36,17 @@ scipy = "*"
 timezonefinder = "*"
 yggdrasil-python-rapidjson = "*"
 
-[pypi-dependencies]
-simulatr = { path = ".", editable = true }
+[pypi-dependencies.simulatr]
+path = "."
+editable = true
 
 [feature.test.dependencies]
 pytest = "*"
 pytest-cov = "*"
+
+[feature.test.tasks.test]
+cmd = "pytest"
+description = "Run the test suite"
 
 [feature.docs.dependencies]
 myst-parser = "*"
@@ -39,6 +54,14 @@ numpydoc = "*"
 sphinx = "*"
 sphinx-book-theme = "*"
 sphinx-copybutton = "*"
+
+[feature.docs.tasks.docs]
+cmd = "sphinx-build docs docs/_build"
+description = "Build the documentation"
+
+[feature.docs.tasks.doctest]
+cmd = "sphinx-build -b doctest docs docs/_build/doctest"
+description = "Run the documentation doctests"
 
 [feature.dev.dependencies]
 conda-index = "*"
@@ -49,71 +72,61 @@ git-cliff = "*"
 python-build = "*"
 setuptools = ">=61.0"
 setuptools_scm = "*"
-# tox = "*"
 
-[feature.test.tasks]
-test = {
-  cmd = "pytest",
-  description = "Run the test suite"
-}
+[feature.dev.tasks.lint]
+cmd = "flake8 simulatr tests"
+description = "Lint the codebase"
 
-[feature.docs.tasks]
-docs = {
-  cmd = "sphinx-build docs docs/_build",
-  description = "Build the documentation",
-}
-doctest = {
-  cmd = "sphinx-build -b doctest docs docs/_build/doctest",
-  description = "Run the documentation doctests",
-}
+[feature.dev.tasks.changelog]
+cmd = "git-cliff --unreleased --bump --prepend"
+description = "Update the change log"
 
-[feature.dev.tasks]
-lint = {
-  cmd = "flake8 simulatr tests",
-  description = "Lint the codebase"
-}
-changelog = {
-    cmd = "git-cliff --unreleased --bump --prepend",
-    description = "Update the change log",
-}
-build-conda = {
-    cmd = "pixi publish --path recipe --target-dir build_conda",
-    description = "Build the conda package with pixi publish"
-}
-refresh-borrowed = {
-    description = "Copy the update_version.py script from yggdrasil_rapidjson",
-    cmd = """
-    mkdir -p githooks
-    cp ../yggdrasil_rapidjson/githooks/* ./githooks/
-    cp ../yggdrasil_rapidjson/scripts/update_version.py ./utils
-    sed -i.bak 's/1.2.3.4/1.2.3/g' ./utils/update_version.py
-    """,
-}
-setup-hooks = {
-    description = "Enable the tracked git hooks in githooks/",
-    cmd = "git config core.hooksPath githooks",
-    depends-on = ["refresh-borrowed"],
-}
-update-version = {
-    description = "Update the version",
-    cmd = "python utils/update_version.py",
-    depends-on = ["refresh-borrowed"],
-}
-build-docker-server = {
-    cmd = "docker build -f utils/Dockerfile.server --build-arg SIMULATOR={{ simulator }} -t {{ simulator }} .",
-    args = [
-      { arg = "simulator", default = "apsimx"},
-    ],
-    description = "Build a Docker image for launching a simulator server",
-}
-run-docker-server = {
-    cmd = "docker run -p {{ port }}:8000 {{ simulator }}",
-    args = [
-      { arg = "simulator", default = "apsimx"},
-      { arg = "port", default = "5000"},
-    ],
-    description = "Run a docker container launching a simulator server",
-}
+[feature.dev.tasks.build-conda]
+cmd = "pixi publish --path recipe --target-dir build_conda"
+description = "Build the conda package with pixi publish"
+
+[feature.dev.tasks.refresh-borrowed]
+description = "Manage borrowed packaging"
+args = [
+    { arg = "command", default = "borrow" },
+]
+cmd = "python scripts/borrowed_tools.py {{ command }}"
+
+[feature.dev.tasks.refresh-borrowed-downstream]
+description = "Manage borrowed packaging downstream"
+cmd = "python scripts/borrowed_tools.py borrow ./ --downstream"
+depends-on = [
+    "refresh-borrowed",
+]
+
+[feature.dev.tasks.setup-hooks]
+description = "Enable the tracked git hooks in githooks/"
+cmd = "git config core.hooksPath githooks"
+depends-on = [
+    "refresh-borrowed",
+]
+
+[feature.dev.tasks.update-version]
+description = "Update the version"
+cmd = "python scripts/update_version.py"
+depends-on = [
+    "refresh-borrowed",
+]
+
+[feature.dev.tasks.build-docker-server]
+cmd = "docker build -f utils/Dockerfile.server --build-arg SIMULATOR={{ simulator }} -t {{ simulator }} ."
+args = [
+    { arg = "simulator", default = "apsimx" },
+]
+description = "Build a Docker image for launching a simulator server"
+
+[feature.dev.tasks.run-docker-server]
+cmd = "docker run -p {{ port }}:8000 {{ simulator }}"
+args = [
+    { arg = "simulator", default = "apsimx" },
+    { arg = "port", default = "5000" },
+]
+description = "Run a docker container launching a simulator server"
 
 [feature.apsimx.dependencies]
 dotnet = ">=10.0.0,<11.0.0"
@@ -125,7 +138,7 @@ cmake = "*"
 make = "*"
 fortran-compiler = "*"
 git = "*"
-chardet = "<6.0.0"  # DSSATTools add chardet, but requests requires this
+chardet = "<6.0.0"
 
 [feature.dssat.pypi-dependencies]
 DSSATTools = ">=3.0.0"

@@ -2,7 +2,22 @@
 All notable changes to this project will be documented in this file.
 This project adheres to [Semantic Versioning](http://semver.org/).
 
-<!-- insertion marker -->
+<!-- git-cliff: end of header -->
+
+## 0.2.1 - 2026-12-18
+
+### Bug Fixes
+
+- Wrapper to import DSSATTools that cleans up temporary symlinks created by the package
+
+### Miscellaneous Tasks
+
+- Pull in changes to utils/update_version.py from yggdrasil-rapidjson
+- Fetch tags on GHA workflow to publish docs so that the version is correct
+- Split pixi dev feature into test, docs, & dev and remove redundant dev environment (use default instead)
+- Added dev tools from yggdrasil-rapidjson
+- *(release)* Prepare for 0.2.1
+
 
 ## 0.2.0 - 2026-12-17
 

@@ -2209,6 +2209,11 @@ class BaseModelEngine(BaseModel, ABC, metaclass=_SimulatorEngineMeta):
         self.history = ModelSchedule()
         self.trace = defaultdict(lambda: [])
         self.model = None
+        self.tzinfo = None
+        for t in [self.start_time, self.end_time]:
+            if isinstance(t, datetime.datetime) and t.tzinfo:
+                self.tzinfo = t.tzinfo
+                break
         if isinstance(self.model_file, BaseModelFile):
             self.model = self.model_file
             self.model_file = self.model.fname
@@ -2926,6 +2931,26 @@ class BaseModelEngine(BaseModel, ABC, metaclass=_SimulatorEngineMeta):
         r"""datetime.datetime: Current simulation time."""
         raise NotImplementedError  # pragma: no cover
 
+    def parse_time(self, time: Any) -> datetime.datetime:
+        r"""Parse time information."""
+        if isinstance(time, (int, float)):
+            time = datetime.timedelta(days=time)
+        elif isinstance(time, str):
+            time = datetime.datetime.fromisoformat(time)
+        return self.add_tzinfo(time)
+
+    def add_tzinfo(self, time: datetime.datetime) -> datetime.datetime:
+        r"""Add simulation timezone information to a naive time."""
+        if not isinstance(time, datetime.datetime):
+            return time
+        if self.tzinfo:
+            if time.tzinfo:
+                out = time.astimezone(self.tzinfo)
+            else:
+                out = self.tzinfo.localize(time)
+            return out
+        return time.replace(tzinfo=self.tzinfo)
+
     @classmethod
     def create_and_run(cls, timestep: Optional[int] = 0,
                        plot: Optional[Any] = False,
@@ -3463,10 +3488,7 @@ class BaseModelEngine(BaseModel, ABC, metaclass=_SimulatorEngineMeta):
 
         """
         self.check_interactive()
-        if isinstance(time, (int, float)):
-            time = datetime.timedelta(days=time)
-        elif isinstance(time, str):
-            time = datetime.datetime.fromisoformat(time)
+        time = self.parse_time(time)
         if isinstance(time, datetime.timedelta):
             if time < datetime.timedelta(days=0):
                 self.rewind(time=-time)
@@ -3496,10 +3518,7 @@ class BaseModelEngine(BaseModel, ABC, metaclass=_SimulatorEngineMeta):
         self.check_interactive()
         if time is None:
             time = self.end_time
-        elif isinstance(time, int):
-            time = datetime.timedelta(days=time)
-        elif isinstance(time, str):
-            time = datetime.datetime.fromisoformat(time)
+        time = self.parse_time(time)
         if isinstance(time, datetime.timedelta):
             time = min(self.current_time + time, self.end_time)
         if time <= self.current_time:
@@ -3536,10 +3555,7 @@ class BaseModelEngine(BaseModel, ABC, metaclass=_SimulatorEngineMeta):
         self.check_interactive()
         if time is None:
             time = self.start_time
-        elif isinstance(time, int):
-            time = datetime.timedelta(days=time)
-        elif isinstance(time, str):
-            time = datetime.datetime.fromisoformat(time)
+        time = self.parse_time(time)
         if isinstance(time, datetime.timedelta):
             time = max(self.current_time - time, self.start_time)
         if time < self.start_time:

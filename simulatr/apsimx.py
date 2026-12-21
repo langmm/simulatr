@@ -774,7 +774,7 @@ class ApsimXFile(CropModelFile):
                     "$type": "Models.Manager, Models",
                     "calls": "Sow",
                     "fvalid": lambda x: (not x["Name"].endswith(
-                        "WeedLifecycle")),
+                        ("WeedLifecycle", "Synchroniser"))),
                 },
             ],
         },
@@ -784,7 +784,7 @@ class ApsimXFile(CropModelFile):
                     "$type": "Models.Manager, Models",
                     "calls": "Harvest",
                     "fvalid": lambda x: (not x["Name"].endswith(
-                        "WeedLifecycle")),
+                        ("WeedLifecycle", "Synchroniser"))),
                 },
             ],
         },
@@ -1534,8 +1534,6 @@ class ApsimXFile(CropModelFile):
             KeyError: If the parameter cannot be located.
 
         """
-        if isinstance(value, (datetime.datetime, datetime.date)):
-            value = value.isoformat()
         if "fset" in info:
             try:
                 value = info["fset"](value)
@@ -1544,6 +1542,8 @@ class ApsimXFile(CropModelFile):
         if "fset_prev" in info:
             prev = cls._get_parameter(node, info)
             value = info["fset_prev"](value, prev)
+        if isinstance(value, (datetime.datetime, datetime.date)):
+            value = value.isoformat()
         if "parameter" in info:
             cls._set_node_parameter(node, info["parameter"], value)
         elif "field" in info:
@@ -3562,6 +3562,7 @@ class ApsimXEngine(CropModelEngine):
                 },
             ],
             "fget": lambda x: x.lower(),
+            "fset": lambda x: ApsimXFile.validate_crop_name(x),
         },
         "crop_variety": {
             "contains": {
@@ -3589,11 +3590,17 @@ class ApsimXEngine(CropModelEngine):
             "$type": "Models.Clock, Models",
             "field": "Start",
             "fget": datetime.datetime.fromisoformat,
+            "fset": lambda x: (
+                x.replace(tzinfo=None)
+                if isinstance(x, datetime.datetime) else x),
         },
         "end_time": {
             "$type": "Models.Clock, Models",
             "field": "End",
             "fget": datetime.datetime.fromisoformat,
+            "fset": lambda x: (
+                x.replace(tzinfo=None)
+                if isinstance(x, datetime.datetime) else x),
         },
         "weather_file": {
             "$type": "Models.Climate.Weather, Models",
@@ -3628,6 +3635,8 @@ class ApsimXEngine(CropModelEngine):
             "parameter": "SowingDate",
             "default": "ScheduledSow",
             "fget": datetime.datetime.fromisoformat,
+            "fset": lambda x: (
+                x.date() if isinstance(x, datetime.datetime) else x),
             "conflicts": ApsimXFile.ACTION_NODES["sow"]["conflicts"],
         },
         "harvest_date": {
@@ -3636,6 +3645,8 @@ class ApsimXEngine(CropModelEngine):
             "parameter": "HarvestDate",
             "default": "ScheduledHarvest",
             "fget": datetime.datetime.fromisoformat,
+            "fset": lambda x: (
+                x.date() if isinstance(x, datetime.datetime) else x),
             "conflicts": ApsimXFile.ACTION_NODES["harvest"]["conflicts"],
         },
     }
@@ -3662,6 +3673,7 @@ class ApsimXEngine(CropModelEngine):
                 },
             ],
             "fget": lambda x: x.lower(),
+            "fset": lambda x: ApsimXFile.validate_crop_name(x),
         }
     )
     weed_variety: Optional[
@@ -4351,7 +4363,9 @@ class ApsimXEngine(CropModelEngine):
         out = {}
         for k, v in zip(orig_names, reply):
             if isinstance(v, msgpack.ext.Timestamp):
-                v = v.to_datetime().replace(tzinfo=None)
+                v = v.to_datetime()
+            if isinstance(v, datetime.datetime):
+                v = self.add_tzinfo(v)
             out[k] = v
         if not expect_list:
             return out[orig_names[0]]
@@ -4374,6 +4388,8 @@ class ApsimXEngine(CropModelEngine):
         try:
             for name, value in values.items():
                 name = self.model._get_internal_name(name)
+                if isinstance(value, datetime.datetime):
+                    value = value.replace(tzinfo=None)
                 if isinstance(value, (datetime.datetime, datetime.date)):
                     value = value.isoformat()
                 args += [name, value]

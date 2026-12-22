@@ -34,7 +34,7 @@ requirements:
     - gtk3
     - gymnasium
     - h5py
-    - matplotlib
+    - matplotlib-base
     - msgpack-python
     - numpy
     - pandas

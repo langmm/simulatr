@@ -2,7 +2,6 @@
 
 ## In progress
 - Fix version provided displayed in docs (showed as dirty commit even on tag)
-- Update pixi tasks to split dev dependencies between test, doc, and conda (lint?)
 
 ## General
 

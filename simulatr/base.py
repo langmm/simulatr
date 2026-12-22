@@ -3135,11 +3135,14 @@ class BaseModelEngine(BaseModel, ABC, metaclass=_SimulatorEngineMeta):
         r"""Start the model engine."""
         raise NotImplementedError  # pragma: no cover
 
-    def stop(self, cleanup: Optional[bool] = False) -> None:
+    def stop(self, cleanup: Optional[bool] = False,
+             remove_output: Optional[bool] = False) -> None:
         r"""Stop the model engine.
 
         Args:
             cleanup: If True, cleanup the generated model file.
+            remove_output: If True, the output files for the model will
+                be removed. Only used if cleanup is True.
 
         """
         logger.info("Stop called")
@@ -3147,7 +3150,9 @@ class BaseModelEngine(BaseModel, ABC, metaclass=_SimulatorEngineMeta):
             self._stop()
         finally:
             if cleanup and self.model is not None:
-                self.model.cleanup()
+                self.cleanup(remove_output=remove_output)
+            if remove_output:
+                self.cleanup_output()
 
     def cleanup(self, remove_output: Optional[bool] = False) -> None:
         r"""Cleanup the model.
